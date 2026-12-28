@@ -478,7 +478,15 @@ body[data-page=profile] #person h1,body[data-page=profile] #person h2{color:var(
 @media(max-width:350px){#hub #cards .card b{font-size:20px}#hub #cards .card small{font-size:12px}#hub #cards .card .destinationIcon{width:50px;height:50px}}
 @media(prefers-reduced-motion:no-preference){#builderChoices>button,#forgeChoices>button{animation:milesPageIn .18s ease-out}@keyframes milesPageIn{from{opacity:0;transform:translateX(6px)}to{opacity:1;transform:none}}}
 @media(prefers-reduced-motion:reduce){#hub #cards .card .destinationIcon{transition:none}}
-</style><header><svg width="36" height="45" viewBox="0 0 40 50"><path d="M20 47C-16 15 7 2 20 2S56 15 20 47Z" fill="none" stroke="white" stroke-width="2"/><path d="M9 25L14 12L20 20L27 12L31 23Q17 28 21 35" fill="none" stroke="#ff8533" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg><strong>Miles</strong><span>Every road becomes a story.</span><i class="sp"></i><b id="rank"></b><button class="primary" id="profile" aria-label="Settings">⚙</button></header>
+
+/* Narration queue and collected-story replay */
+#transport #deck{gap:2px}#transport #deck button{min-width:44px;width:44px}#transport #deck #play{min-width:44px;width:44px}
+#transport #queueOpen{position:relative;display:grid;place-items:center;overflow:visible}#queueCount{position:absolute;right:0;top:0;background:#ff913d;color:#102a43;border-radius:12px;padding:1px 5px;font:bold 10px system-ui;min-width:15px}
+#transport #badge{white-space:normal;line-height:1.12;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+#storyQueueDialog{width:min(92vw,430px);max-height:82dvh;overflow:auto;background:#102a43;color:#fff5e6;border:1px solid #526376;border-radius:18px;padding:16px;box-sizing:border-box}#storyQueueDialog::backdrop{background:#06121db0}
+#storyQueueDialog h2{margin:0;font:24px Georgia;color:#fff5e6}#storyQueueDialog h3{font:600 12px system-ui;color:#edca8e;margin:15px 0 6px}#storyQueueDialog button{background:#25445e;color:#fff5e6;border:1px solid #ffffff33;min-height:44px;text-align:left}#storyQueueDialog .queueRow{width:100%;display:flex;gap:10px;align-items:center;margin:5px 0;padding:9px 11px}#storyQueueDialog .queueRow span{flex:1;min-width:0}#storyQueueDialog .queueRow b,#storyQueueDialog .queueRow small{display:block;white-space:normal}#storyQueueDialog .queueRow small{font-size:11px;color:#d6e1ea;margin-top:2px}#storyQueueDialog .queueRow:disabled{opacity:.66;cursor:default}#storyQueueDialog .queueRow.available small{color:#a9e0b9}#storyQueueDialog .queueRow.upcoming small{color:#edca8e}#storyQueueDialog .queueEmpty{font-size:13px;color:#d6e1ea;margin:4px 0}
+#storyQueueDialog #queueNow{margin-top:12px}#journalReplayStatus{padding:8px;background:#e6eadf;border-radius:8px;color:#102a43}#journalReplayStatus button{margin:4px 4px 0 0;min-height:44px}
+</style><header>><svg width="36" height="45" viewBox="0 0 40 50"><path d="M20 47C-16 15 7 2 20 2S56 15 20 47Z" fill="none" stroke="white" stroke-width="2"/><path d="M9 25L14 12L20 20L27 12L31 23Q17 28 21 35" fill="none" stroke="#ff8533" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg><strong>Miles</strong><span>Every road becomes a story.</span><i class="sp"></i><b id="rank"></b><button class="primary" id="profile" aria-label="Settings">⚙</button></header>
 <div id="hub">
 <div id="homeHeader"><div id="homeBrand" aria-label="Miles"><svg width="42" height="48" viewBox="0 0 40 50" aria-hidden="true"><path d="M20 47C-16 15 7 2 20 2S56 15 20 47Z" fill="#102a43" stroke="white" stroke-width="2"/><path d="M9 25L14 12L20 20L27 12L31 23Q17 28 21 35" fill="none" stroke="#ff8533" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg><span aria-hidden="true">iles</span></div><button id="gear" aria-label="Journey settings" title="Journey settings">⚙</button></div>
 <div id="homeHero"><h1>Every road becomes a story.</h1></div>
@@ -552,12 +560,13 @@ body[data-page=profile] #person h1,body[data-page=profile] #person h2{color:var(
 <div id="bigMap"></div><button id="markPlace" type="button" aria-label="Mark this place" title="Save your current simulated location"><span aria-hidden="true">＋</span> Mark this place</button><div id="markStatus" role="status" aria-live="polite" hidden></div><div id="transport">
 <div class="row"><div id="cover"></div><div style="flex:1;min-width:0"><b id="current"></b><small id="badge"></small></div></div>
 <progress id="travelled" max="1"></progress><div class="row"><small id="elapsed"></small><i class="sp"></i><small id="length"></small></div>
-<div id="deck"><button id="mute" aria-label="Mute narration">VOL</button><button id="again" aria-label="Replay story">↺</button><button id="play">▶</button><button id="forward" aria-label="Skip story">▸▏</button><button class="audioLink" aria-label="Journey audio">♫</button></div>
+<div id="deck"><button id="mute" aria-label="Mute narration">VOL</button><button id="again" aria-label="Replay story">↺</button><button id="play">▶</button><button id="forward" aria-label="Skip story">▸▏</button><button class="audioLink" aria-label="Journey audio">♫</button><button id="queueOpen" type="button" aria-label="Narration queue" title="Narration queue"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 5h18M3 10h11M3 15h8M16 13v8l6-4z"/></svg><span id="queueCount">0</span></button></div>
 <button id="toolsBtn"><span id="itinerary"></span> · <span id="distance"></span> ⚙</button><button id="caseJump" hidden>Case</button></div></div>
 <div id="book" class="sheet" hidden><h1>Journal</h1>
-<div id="journalSummary"></div>
+<div id="journalSummary"></div><details id="collectedStories" open><summary>Collected stories</summary><div id="journalReplayStatus" hidden><b id="journalReplayTitle"></b><div id="journalReplayMessage" role="status"></div><button id="journalReplayPause" type="button">Pause narration</button><button id="journalReplayStop" type="button">Stop</button></div><div id="collectedStoryList"></div></details>
 <details id="savedPlaceSection" open><summary>Saved places <span id="savedPlaceCount"></span></summary><p class="muted">Places you marked along the way. Private on this device.</p><div id="savedPlaceList"></div></details>
 <details id="journeyJournal"><summary>My journeys</summary><div id="journalJourneys"></div></details></div>
+<dialog id="storyQueueDialog" aria-labelledby="storyQueueTitle"><div class="row"><h2 class="sp" id="storyQueueTitle">Your discoveries</h2><button id="queueClose" type="button" aria-label="Close narration queue">×</button></div><div id="queueNow"></div><h3 id="queueReadyTitle">Available to play</h3><div id="queueReadyList"></div><h3>Upcoming discoveries</h3><div id="queueUpcomingList"></div><h3>Previously collected</h3><div id="queueReplayList"></div></dialog>
 <dialog id="journeyPrefs"><div class="row"><h2 class="sp">Journey preferences</h2><button id="prefsClose" aria-label="Close">×</button></div><div id="prefsFields"></div><small>Preferences are saved for future adventures. Test destinations label the journey, not a live route.</small><button id="prefsDone" class="gold">Done</button></dialog>
 <dialog id="forgeDialog" aria-label="World Forge"><div id="forgeDialogHead"><b>World Forge</b><span>Imagine</span></div></dialog>
 <dialog id="savedPlaceDialog"><div class="row"><h2 class="sp">Saved place</h2><button id="savedPlaceClose" aria-label="Close">×</button></div><p id="savedPlaceMeta"></p>
@@ -1139,7 +1148,7 @@ $('premiumtest').onclick=()=>{
  testReady();requestPremiumSession();if(synth?.speaking||synth?.pending)synth.cancel();$('premiumtest').textContent='Stop Premium Test';note('Premium test: '+sample.id,true);
  playRecording(sample.file,ok=>{cancel();audioMsg(ok?'Premium test finished.':'Premium test failed. Check the Event log and audio permissions.')},{premium:true,test:true})
 };
-$('spoken').onchange=()=>{if(active){let p=active.p;cancel();if(run&&!on('blocked')){activatePremium();begin(p)}else seen.delete(p.key)}audioMsg(on('spoken')?'Speech on':'Silent timing enabled.')};
+$('spoken').onchange=()=>{if(active?.replay){finishReplay(false,'Replay stopped · narration setting changed')}else if(active){let p=active.p;cancel();if(run&&!on('blocked')){activatePremium();begin(p)}else seen.delete(p.key)}audioMsg(on('spoken')?'Speech on':'Silent timing enabled.')};
 
 const distance=(a,b)=>Math.hypot((b[0]-a[0])*111195*Math.cos(a[1]*Math.PI/180),(b[1]-a[1])*111195);
 function note(t,force=false){if(!force&&t===events[0]?.slice(8))return;events.unshift(Math.floor(clock).toString().padStart(5,' ')+'s  '+t);events.length=Math.min(14,events.length);$('events').replaceChildren(...events.map(s=>{let p=document.createElement('p');p.textContent=s;return p}))}
@@ -1156,13 +1165,14 @@ function progress(){
  txt('visitStats',visited.size+' markers this journey · '+past.length+' stories heard · '+past.reduce((n,[,r])=>n+r.versions.length,0)+' versions in '+(P.mode===2?book()?.name||'Create':P.mode===1?currentWorld().name:T()[0]));
  txt('summary',markerCount()+' Mile Markers Collected · '+P.trips+' journeys finished');if($('homeScore'))txt('homeScore',markerCount()+' Mile Marker'+(markerCount()===1?'':'s')+' Collected');
  txt('collect','Experience');txt('total',T()[0]);
- $('entries').replaceChildren(...P.journal.map(p=>{let d=document.createElement('details'),s=document.createElement('summary'),v=document.createElement('p');s.textContent=(p.lore?'Local legend':p.label||'Archive')+' · '+p.title+(p.status?' · '+p.status:'');v.textContent=p.line;d.append(s,v);if(p.lore){let a=document.createElement('a');a.href=p.url;a.target='_blank';a.rel='noopener';a.style.color='#ffd17c';a.textContent='Folklore source';d.append(a)}return d}))
+ $('entries').replaceChildren(...P.journal.map(p=>{let d=document.createElement('details'),s=document.createElement('summary'),v=document.createElement('p');s.textContent=(p.lore?'Local legend':p.label||'Archive')+' · '+p.title+(p.status?' · '+p.status:'');v.textContent=p.line;d.append(s,v);if(p.marker&&p.key){let b=document.createElement('button');b.type='button';b.textContent='Replay narration';b.onclick=()=>playReplay({...p,replayMode:p.mode});d.append(b)}if(p.lore){let a=document.createElement('a');a.href=p.url;a.target='_blank';a.rel='noopener';a.style.color='#ffd17c';a.textContent='Folklore source';d.append(a)}return d}))
 }
 // Current pass, hearing history and permanent credit are independent.
-let visited=new Set(),finishedKeys=new Set();
+let visited=new Set(),finishedKeys=new Set(),readyBacklog=new Set();
 P.discoveryRule??='fresh';
 P.hearings??={};
 P.credits??={};
+P.replayArchive=P.replayArchive&&typeof P.replayArchive==="object"&&!Array.isArray(P.replayArchive)?P.replayArchive:{};
 const scopeId=()=>P.mode===2?'book:'+P.bookId:P.mode===1?worldScope():'explore';
 const hid=k=>scopeId()+'|'+k;
 const markerCount=()=>Object.values(P.credits).filter(Boolean).length;
@@ -1184,9 +1194,10 @@ function restoreMarks(r){
  const legacy=[...seen].filter(k=>P.hearings[prior+'|'+k]);
  finishedKeys=new Set(r.finished||legacy);
  visited=new Set(r.visited||legacy.filter(k=>P.credits[prior+'|'+k]));
+ readyBacklog=new Set(Array.isArray(r.readyBacklog)?r.readyBacklog.filter(k=>typeof k==="string"):[]);
  balanceStamp=''
 }
-function resetMarks(){visited.clear();finishedKeys.clear();seen.clear();balanceStamp=''}
+function resetMarks(){visited.clear();finishedKeys.clear();seen.clear();readyBacklog.clear();balanceStamp=''}
 const alternate={
  'explore|sta-fort':{id:'builders',title:'The hands behind the fort',line:'Think about the trip each block made before it became part of the Castillo. Workers brought the stone across the water from Anastasia Island. Then they needed something to hold those blocks together. They burned oyster shells for lime and mixed it with sand and water to make mortar.\n\nIndigenous workers, free and enslaved Africans, soldiers, prisoners from Cuba and skilled builders from Spain all took part. Work began in sixteen seventy-two. That first phase alone lasted twenty-three years.'},
  'explore|court':{id:'milburn',title:'A courthouse with a cousin',line:'If the Upson County Courthouse looks familiar, you might have spent time in Abbeville. Frank Milburn designed a courthouse there for Wilcox County, too. Think of the cream-colored brick and those tall bases under the Ionic columns.\n\nInside, the most practical changes came sixty years after this courthouse opened. In nineteen sixty-eight, workers lowered ceilings, rewired the building and brought in fluorescent lighting.'},
@@ -1206,7 +1217,8 @@ function award(p){
  const status=!old?(P.credits[id]?'Revisit':'First discovery'):old.versions.includes(version)?'Revisit':'New story';
  const rec=old||{plays:0,versions:[]};rec.plays++;
  rec.versions=rec.versions.filter(v=>v!==version).concat(version);
- P.hearings[id]=rec;finishedKeys.add(p.key);
+ P.hearings[id]=rec;finishedKeys.add(p.key);readyBacklog.delete(p.key);
+ if(p.marker)P.replayArchive[id]=replaySnapshot(p);
  if(p.ambientForge){progress();note('Fantasy extra · '+p.title);return}
  tripCount++;let newCredit=false;
  if(p.marker){
@@ -1808,7 +1820,7 @@ function reportDensity(rows){
  txt('dNext',b.available.map(i=>D.sites[i].area+' · '+D.sites[i].name.split(' · ').pop()).join(' / ')||'No new area stories needed or available in this window.')
 }
 
-function clearRoad(){balanceStamp='';lastArea=-Infinity;balance.add.clear();clearTiming();held.clear();deferred.clear();inRange.clear();angle=null;lastGate=-999;prepared=[];lastSave=0}
+function clearRoad(){readyBacklog.clear();balanceStamp='';lastArea=-Infinity;balance.add.clear();clearTiming();held.clear();deferred.clear();inRange.clear();angle=null;lastGate=-999;prepared=[];lastSave=0}
 // Regional listening points belong to a particular route. Never overwrite catalog coordinates.
 function anchor(i){return roadIndex[i]?.anchor||D.sites[i].p}
 function projectRoute(s,path=pts,distances=cum){
@@ -1850,7 +1862,7 @@ function roadExtras(local,pref){
 
 function checkpoint(){
  if(trialMode||stopped||!route||!started)return;
- P.resume={visited:[...visited],finished:[...finishedKeys],seq,lastAreaAge:clock-lastArea,gateAge:clock-lastGate,bookId:P.mode===2?P.bookId:null,worldId:P.mode===1?currentWorld().id:null,quiet,wait:Number.isFinite(wait)?wait:null,backlog:[...held].map(([k,until])=>[k,Math.max(0,until-clock)]),destination:$('destination').value,travel:idx('travel'),route:idx('route'),direction:idx('dir'),pos,seen:[...seen],speed:val('speed'),mode:P.mode,depth:idx('depth'),pace:idx('pace'),count:tripCount};save()
+ P.resume={visited:[...visited],finished:[...finishedKeys],readyBacklog:[...readyBacklog],seq,lastAreaAge:clock-lastArea,gateAge:clock-lastGate,bookId:P.mode===2?P.bookId:null,worldId:P.mode===1?currentWorld().id:null,quiet,wait:Number.isFinite(wait)?wait:null,backlog:[...held].map(([k,until])=>[k,Math.max(0,until-clock)]),destination:$('destination').value,travel:idx('travel'),route:idx('route'),direction:idx('dir'),pos,seen:[...seen],speed:val('speed'),mode:P.mode,depth:idx('depth'),pace:idx('pace'),count:tripCount};save()
 }
 window.addEventListener('pagehide',checkpoint);
 function loadRoute(){
@@ -1912,13 +1924,13 @@ function timed(p){
  if(s.center||P.mode)return {...p,automatic:true};let phrase=late?(s.type==='Gateway'?'We just passed the junction for '+s.name.split(' ·')[0]+'. ':'A moment ago we passed near '+s.name+'. '):s.type==='Gateway'?'Coming up, the junction for '+s.name.split(' ·')[0]+'. ':'';
  if(s.type==='Gateway'&&!late&&!editorial.has(s.key))phrase='';
  let line=p.line.replace(/^(Just ahead on our left|Up ahead on our right)\. /,'');
- return {...p,automatic:true,line:phrase+line}
+ return {...p,automatic:true,line:premiumMatch({...p,line})?line:phrase+line}
 }
 function startTrial(){
  if(on('blocked'))return txt('observed','Turn off Simulate interruption before running a trial.');
  
  if(!trialMode){
- pauseTrip();trialSave={route:idx('route'),dir:idx('dir'),pos,travel:idx('travel'),speed:val('speed'),spoken:on('spoken'),auto:on('auto'),mode:P.mode,worldId:currentWorld().id,started,visited:[...visited],finished:[...finishedKeys],seen:[...seen],count:tripCount,time:idx('time'),wait,quiet,clock,stopped,held:[...held],resume:P.resume};
+ pauseTrip();trialSave={readyBacklog:[...readyBacklog],route:idx('route'),dir:idx('dir'),pos,travel:idx('travel'),speed:val('speed'),spoken:on('spoken'),auto:on('auto'),mode:P.mode,worldId:currentWorld().id,started,visited:[...visited],finished:[...finishedKeys],seen:[...seen],count:tripCount,time:idx('time'),wait,quiet,clock,stopped,held:[...held],resume:P.resume};
  }
  window.testingArrival=trialMode=true;started=false;halt();change(0);decorate();$('route').selectedIndex=8;$('dir').selectedIndex=0;$('time').selectedIndex=0;
  let speed=[3,12,25,65,65][idx('trialSpeed')];trialSlow=idx('trialSpeed')===4;
@@ -2043,7 +2055,10 @@ function extras(){if(P.mode===1)return fantasyExtras();if(P.mode)return [];
  return local
 }
 function refresh(){prepareRoad();if(mystery())return caseQueue();
- let list=nearList().filter(x=>!skipStory(x.s.key)&&(!fantasy()||step()<6)),extra=extras();queue=[...list.filter(x=>x.ready&&eligibleText(x)&&on('auto')).slice(0,3).map(x=>passage(x.i)),...extra.slice(0,3)].filter(p=>p.key!==active?.p.key);if(fiction()&&active)queue=[];
+ let list=nearList().filter(x=>!skipStory(x.s.key)&&(!fantasy()||step()<6)),extra=extras();
+ if(!trialMode&&started&&run){for(const q of list)if(q.ready&&eligibleText(q)&&q.s.key!==active?.p.key&&!seen.has(q.s.key))readyBacklog.add(q.s.key)}
+ const automatic=trialMode?list.filter(q=>q.ready&&eligibleText(q)).map(q=>passage(q.i)):availableMarkers(false);
+ queue=[...(on('auto')?automatic:[]),...extra.slice(0,3)].filter(p=>p.key!==active?.p.key);if(fiction()&&active)queue=[];
  $('queue').replaceChildren(...[...queue.map(p=>(p.marker?'Marker · ':'Ambient · ')+p.title),...list.filter(x=>!x.ready).slice(0,2).map(x=>Math.round(x.d)+' m · '+x.s.name)].slice(0,5).map(v=>{let l=document.createElement('li');l.textContent=v;return l}));
  txt('silence',active?'Talking':Math.floor(quiet)+' s');txt('next',P.mode===2?'Markers only':active?'After story':isFinite(wait)?Math.max(0,Math.ceil(wait-quiet))+' s':'Off')
 }
@@ -2132,7 +2147,7 @@ setInterval(()=>{
  if(!bed)return;let goal=musicLevel();bed.volume+=(goal-bed.volume)*(goal<bed.volume?.34:.105);
  if(!goal&&bed.volume<.001){bed.pause();if(mixState.source!==1)bed=null}
 },70);
-function speechWanted(){return !on('blocked')&&(run||preview)}
+function speechWanted(){return !on('blocked')&&(active?.replay?!active.replayPaused:(run||preview))}
 function speechAllowed(){return !document.hidden&&speechWanted()}
 function speechDiagnostic(s,reason){note('Speech interruption: '+reason+' · section '+(s.index+1)+'/'+s.parts.length,true)}
 function speechWatch(s,delay,reason){
@@ -2200,7 +2215,7 @@ document.addEventListener('visibilitychange',()=>{
  },1200)
 });
 function premiumMatch(p){
- if(P.mode!==0||!p.marker||p.lore||$('voice').value!=='premium')return null;
+ if((p.replayMode??P.mode)!==0||!p.marker||p.lore||$('voice').value!=='premium')return null;
  return premiumRecordings().find(r=>r.id===p.key&&r.text===p.line)||null
 }
 function speak(p,after){
@@ -2212,7 +2227,7 @@ function speak(p,after){
 function speakBrowser(p,after){
  const id=++serial;
  if(!synth||!window.SpeechSynthesisUtterance){
-  if(!P.mode&&(!p.edition||p.edition==='original')&&p.marker&&!p.lore&&!fiction()&&Number.isInteger(p.i)&&recordings[p.i<30?p.i+1:p.i])recording(p.i<30?p.i+1:p.i,after);
+  if((p.replayMode??P.mode)===0&&(!p.edition||p.edition==='original')&&p.marker&&!p.lore&&!fiction()&&Number.isInteger(p.i)&&recordings[p.i<30?p.i+1:p.i])recording(p.i<30?p.i+1:p.i,after);
   else{audioMsg('Browser voice unavailable. Try a local English voice.');after(false)}return true
  }
  synth.cancel();synth.resume();
@@ -2223,7 +2238,7 @@ function speakBrowser(p,after){
 function cancel(){clearCue();serial++;premiumActivation++;clearTimeout(speechTimer);clearTimeout(clipTimer);clipSession=null;if(clip){clip.pause();clip=null}if(premiumAudio&&!premiumAudio.paused)premiumAudio.pause();utterance=null;speechSession=null;synth?.cancel();active=null;preview=false;txt('listen','▶ Listen');txt('premiumtest','Test Premium Narrator');syncDesk()}
 function halt(){cancel();run=false;syncDesk();txt('run','▶ Start');if(bed){bed.pause();bed=null}}
 function complete(){
- if(!active)return;let p=active.p;active=null;sound();award(p);seen.add(p.key);quiet=0;pickDelay();if(started)checkpoint();else save();refresh();draw();waitFor('Story finished · quiet interval started.')
+ if(!active)return;if(active.replay)return finishReplay(true);let p=active.p;active=null;sound();award(p);seen.add(p.key);quiet=0;pickDelay();if(started)checkpoint();else save();refresh();draw();waitFor('Story finished · quiet interval started.')
 }
 function begin(p){
  if(!p||p.weak||active||preview||on('blocked'))return;if(mystery()&&(!P.caseNow||caseDone()||p.number!==P.caseNow.clues.length))return waitFor('Open a case or review the case journal.');
@@ -2234,7 +2249,7 @@ function begin(p){
  if(!trialMode)started=true;if(!run){run=true;txt('run','Ⅱ Pause')}sound();syncDesk()
  if(!active.audio)sampleOnset('Silent');if(active.audio)leadIn(active,()=>speak(p,ok=>{
   if(active?.p!==p)return;
-  if(ok)complete();else{if(trialMode)txt('observed','Voice unavailable. Select a local voice or disable speech for a silent timing test.');cancel();narrationUnavailable=true;seen.add(p.key);quiet=0;pickDelay();if(started)checkpoint();else save();sound();refresh();draw();note('Narration failed; journey continues without marker credit.',true);waitFor('Narration unavailable · journey continues without collecting this story.');player()}
+  if(ok)complete();else{if(trialMode)txt('observed','Voice unavailable. Select a local voice or disable speech for a silent timing test.');cancel();narrationUnavailable=true;seen.add(p.key);readyBacklog.delete(p.key);quiet=0;pickDelay();if(started)checkpoint();else save();sound();refresh();draw();note('Narration failed; journey continues without marker credit.',true);waitFor('Narration unavailable · journey continues without collecting this story.');player()}
  }));
  if(!active)return;waitFor(active.audio?'Starting narration · journey continues while audio starts.':'Silent timing · '+Math.ceil(active.left)+' simulated seconds.');refresh()
 }
@@ -2264,7 +2279,7 @@ function advance(dt){
  reportTime();if(trialMode&&passing.has(D.sites[trialTarget].key)&&!active){run=false;txt('run','▶ Start');if(lastProbe===null)txt('observed','No trigger · approach rejected');return}
  
  locate();if(angle!==null)angle+=((bearing-angle+540)%360-180)*.16;moveSample();if(active){if(!active.audio&&(active.left-=dt)<=0)complete()}else quiet+=dt;
- refresh();if(pos>=L&&!active)return endTrip();schedule();draw()
+ refresh();if(pos>=L&&!active&&!(on('auto')&&queue.some(p=>p.marker)))return endTrip();schedule();draw()
 }
 let tick=performance.now();
 setInterval(()=>{let n=performance.now(),dt=Math.min(.3,(n-tick)/1000);tick=n;if(!document.hidden)advance(dt*(on('spoken')?1:parseInt($('time').selectedOptions[0].text)))},125);
@@ -2438,6 +2453,7 @@ function listPins(){
 }
 $('pins').ontoggle=listPins;
 function choosePin(i){
+ if(!trialMode&&!mystery()&&D.sites[i]&&regionVisible(i)){const site=D.sites[i],id=hid(site.key);if(P.credits[id])return playReplay(replayFor(id,i));if(screen==='drive'){const q=geography()[i];if(readyBacklog.has(site.key)||q?.unlocked&&eligibleText(q))return selectReadyMarker(site.key);if(!q?.unlocked){showApproach(q);return}if(!eligibleText(q)){waitFor('This location has no narration yet.');return}}}
  if(active||preview||on('blocked'))return waitFor('Playback busy. Finish or skip before selecting another marker.');
  let s=D.sites[i],done=earned(s.key);if(!regionVisible(i))return;if(newOnly(s.key)){txt('current',s.name);txt('badge','Previously discovered · New only');previewUntil=performance.now()+3000;waitFor('Previously discovered in this mode.');return}if(screen==='drive'&&(done||!geography()[i].unlocked||!fiction()&&!assess(i).ok)){txt('current',s.name);txt('badge','Preview only · '+Math.round(distance(loc,anchor(i)))+' m');previewUntil=performance.now()+4000;return}
  if(!done&&((mystery()&&(!P.caseNow||caseDone()))||(fantasy()&&step()>=6))){
@@ -2479,9 +2495,9 @@ cv.onclick=e=>{
  first.scrollIntoView({block:'nearest'})
 };
 for(let id of ['run','skip','blocked','finish','force','listen','seek','pace'])$(id).addEventListener('click',()=>requestAnimationFrame(draw));
-$('run').onclick=()=>{if(mystery()&&!P.caseNow){waitFor('Choose your difficulty and open a case first.');$('desk').scrollIntoView();return}if(stopped||(!started&&!trialMode&&P.resume&&!active))loadRoute();if(preview)cancel();if(!run&&!active&&!on('blocked'))activatePremium();run=!run;cueControl();syncDesk();if(run){txt('run','Ⅱ Pause');sound();if(!on('blocked')){resumeSpeech(true);resumeRecording()}schedule()}else{txt('run','▶ Resume');pauseSpeech();pauseRecording();waitFor('Paused · trip clock frozen.')}};
+$('run').onclick=()=>{if(mystery()&&!P.caseNow){waitFor('Choose your difficulty and open a case first.');$('desk').scrollIntoView();return}if(stopped||(!started&&!trialMode&&P.resume&&!active))loadRoute();if(preview)cancel();if(!run&&!active&&!on('blocked'))activatePremium();run=!run;if(active?.replay){const a=active;if(!run&&!a.replayPaused){a.replayPaused=true;a.replayPausedAt=performance.now()}else if(run&&a.replayPaused){a.replayPauseTotal+=performance.now()-a.replayPausedAt;a.replayPaused=false}}cueControl();syncDesk();if(run){txt('run','Ⅱ Pause');sound();if(!on('blocked')){resumeSpeech(true);resumeRecording()}schedule()}else{txt('run','▶ Resume');pauseSpeech();pauseRecording();waitFor('Paused · trip clock frozen.')}};
 $('finish').onclick=endTrip;
-$('skip').onclick=()=>{if(active)seen.add(active.p.key);cancel();quiet=0;pickDelay();checkpoint();refresh();waitFor('Skipped · no credit.')};
+$('skip').onclick=()=>{if(active?.replay){finishReplay(false,'Replay stopped');return}if(active){seen.add(active.p.key);readyBacklog.delete(active.p.key)}cancel();quiet=0;pickDelay();checkpoint();refresh();waitFor('Skipped · no credit.')};
 $('listen').onclick=()=>{if(active){if(!active.audio){$('spoken').checked=true;let p=active.p;cancel();activatePremium();begin(p);return}return waitFor('A story is playing. Skip it before previewing.')}if(preview){cancel();return}if(!last||last.weak||on('blocked'))return;if(premiumMatch(last))requestPremiumSession();preview=true;txt('listen','Stop');if(!speak(last,ok=>{cancel();waitFor(ok?'Preview finished · no marker collected.':'Voice unavailable. Try a different voice.')}))cancel()};
 $('force').onclick=()=>{if(active||preview||on('blocked'))return waitFor('Playback busy or interrupted.');let a=extras()[0];if(!a)return waitFor(mystery()?'Open a case or review your existing evidence.':'No unused ambient content.');begin(a)};
 $('blocked').onchange=()=>{cueControl();if(on('blocked')){pauseSpeech();pauseRecording();waitFor('Audio interruption · no credit while blocked.')}else if(run||preview){resumeSpeech(true);resumeRecording();waitFor('Audio focus restored.')}};
@@ -2522,6 +2538,7 @@ function syncHome(){progress();
 }
 function decorate(){cards()}
 function view(v){
+ if(active?.replay&&v!==screen&&v!=='drive'&&v!=='journal')finishReplay(false,'Replay stopped');
  if(v!=='drive'){browsePoint=null;browseName='';if($('markStatus'))$('markStatus').hidden=true}
  placeEnd();
  if(screen==='setup'&&preview){stopForgePreview();stopPreview()}
@@ -2547,21 +2564,24 @@ function view(v){
  window.scrollTo(0,0)
 }
 let previewUntil=0;function player(){if(performance.now()<previewUntil&&!active)return;
- txt('play',run?'Ⅱ':'▶');$('play').setAttribute('aria-label',run?'Pause journey':'Resume journey');
+ txt('play',active?.replay?(active.replayPaused?'▶':'Ⅱ'):(run?'Ⅱ':'▶'));$('play').setAttribute('aria-label',active?.replay?(active.replayPaused?'Resume replay':'Pause replay'):(run?'Pause journey':'Resume journey'));
  txt('itinerary',P.mode===2?book()?.name||route.name:$('destination').value||route.name);
  txt('journeyName',T()[0]);txt('points',markerCount()+' collected');$('points').setAttribute('aria-label','Traveler profile · '+markerCount()+' Mile Markers Collected');
- let p=active?.p,t=p?.title||(stopped?'Journey ended':!run?'Paused':prepared[0]?.s.name||'Exploring');
+ let p=active?.p,ready=availableMarkers(true),up=upcomingMarkers()[0],t=p?.title||(stopped?'Journey ended':!run?'Paused':ready[0]?.title||up?.s.name||'Exploring');
  txt('current',t);$('current').title=t;
  let narrator=clipSession?.premium?'Premium Narrator':speechSession?'Browser Narrator':clipSession?'Recorded guide':p&&premiumMatch(p)?'Premium Narrator':'Browser Narrator';
- txt('badge',on('blocked')?'Audio interrupted':!run?(active?.audio?'Narration paused · journey paused · '+narrator:'Journey paused'):active?.leading?'Loading narration · Discovery chime':speechSession&&['interrupted','recovering','paused'].includes(speechSession.state)||clipSession&&['interrupted','recovering','paused'].includes(clipSession.state)?'Recovering audio · '+narrator:clipSession?.state==='buffering'?'Recovering audio · '+narrator:speechSession&&['starting','waiting'].includes(speechSession.state)||clipSession&&['starting','confirming'].includes(clipSession.state)?'Loading narration · '+narrator:p?(active.audio?'Playing narration · '+narrator:'Silent story'):narrationUnavailable?'Audio unavailable · journey continues':prepared[0]?'Ahead · Mile Marker':'Exploring');
+ let playing=!!(active?.audio&&active.narrationStarted&&(clipSession?.state==='playing'||speechSession?.state==='speaking'));
+ let status=on('blocked')?'Audio interrupted':active?.replayPaused||!run&&!active?.replay?'Journey paused'+(active?.audio?' · Narration paused':''):active?.leading?'Loading narration · Discovery chime':speechSession&&['interrupted','recovering','paused'].includes(speechSession.state)||clipSession&&['interrupted','recovering','paused','buffering'].includes(clipSession.state)?'Recovering audio · '+narrator:p?(active.audio?(playing?(active.replay?'Replaying · ':'Playing narration · ')+narrator:'Loading narration · '+narrator):'Silent story'):narrationUnavailable?'Audio unavailable · journey continues':ready.length?ready.length+' '+(ready.length===1?'story':'stories')+' ready to play':up?approachText(up):'Exploring';
+ if(active?.replayPaused)status='Replay paused';txt('badge',status);updateQueueUI(ready);updateJournalReplay(status);
  let fmt=x=>Math.floor(x/60)+':'+String(Math.floor(x%60)).padStart(2,'0');
  let media=active&&!active.leading&&clipSession?.premium?clip:null,known=media&&Number.isFinite(media.duration)&&media.duration>0;
  let n=known?media.duration:active?.duration||0,e=known?media.currentTime:active&&!active.leading?Math.max(0,clock-active.request):0;
  let narrationProgress=!!(active?.audio&&active.narrationStarted&&!active.leading);
+ if(active?.replay&&!known)e=Math.max(0,Math.min(n,(performance.now()-active.replayStarted-(active.replayPaused?performance.now()-active.replayPausedAt:0)-active.replayPauseTotal)/1000));
  $('travelled').value=narrationProgress?Math.min(.99,e/n):pos/L;
  txt('elapsed',narrationProgress?'Narration '+fmt(e):'Journey progress');txt('length',narrationProgress?(known?'':'≈ ')+fmt(n):Math.floor(pos/L*100)+'%');
  txt('distance',(pos/mile).toFixed(1)+' / '+(L/mile).toFixed(1)+' mi · '+val('speed')+' mph');
- $('again').disabled=!lastPlayed||on('blocked');$('forward').disabled=!active;$('caseJump').hidden=true
+ $('again').disabled=!(active||lastPlayed||scopeReplayRows().length)||on('blocked');$('forward').disabled=!active&&!ready.length;$('caseJump').hidden=true
 }
 function pauseTrip(){if(run)$('run').click();checkpoint()}
 function mode(n){
@@ -2612,7 +2632,7 @@ function boot(){
  $('back').onclick=builderBack;$('go').onclick=()=>P.mode===2?activateEditor():startTrip(false);$('resumeTrip').onclick=()=>P.resume?startTrip(true):setup(P.mode);
  $('theme').addEventListener('change',decorate);$('profile').onclick=()=>$('mix').showModal();$('profile').setAttribute('aria-label','Journey audio');$('toolsBtn').onclick=()=>view('lab');
  $('caseJump').onclick=()=>{pauseTrip();view('journal')};$('returnMap').onclick=()=>{if(!started)started=true;view('drive')};
- $('play').onclick=()=>{if(browsePoint){browsePoint=null;browseName='';draw()}$('run').click();player()};$('forward').onclick=()=>{$('skip').click();player()};
+ $('play').onclick=()=>{if(active?.replay)return toggleReplayPause();if(browsePoint){browsePoint=null;browseName='';draw()}$('run').click();player()};$('forward').onclick=()=>{if(active){$('skip').click()}const p=availableMarkers(true)[0];if(p&&run)selectReadyMarker(p.key);else if(p&&!active)selectReadyMarker(p.key);player()};
  $('centerMap').onclick=()=>{browsePoint=null;browseName='';angle=bearing;resetZoom()};$('layers').onclick=()=>$('layerBox').hidden=!$('layerBox').hidden;
  $('standardLayer').onclick=()=>{$('layerBox').hidden=true;draw()};
  $('findPlace').onclick=()=>{if(run){pauseTrip()}$('findDialog').showModal();$('findQuery').focus()};
@@ -2969,7 +2989,7 @@ function initAudio(){
  for(let b of document.querySelectorAll('.closePane'))b.onclick=()=>b.closest('dialog').close();
  for(let b of document.querySelectorAll('.audioLink'))b.onclick=()=>{$('settings').close();$('mix').showModal()};
  for(let b of document.querySelectorAll('.labLink'))b.onclick=()=>{$('settings').close();view('lab')};
- $('again').onclick=()=>{if(!lastPlayed||on('blocked'))return;let p=lastPlayed;cancel();activatePremium();begin(p);player()};
+ $('again').onclick=()=>{if(on('blocked'))return;if(active?.replay)return playReplay(active.p);if(active){let p=active.p;cancel();activatePremium();begin(p);player();return}if(lastPlayed&&!lastPlayed.replayMode&&lastPlayed.replayMode!==0&&!finishedKeys.has(lastPlayed.key)&&!P.credits[hid(lastPlayed.key)]){let p=lastPlayed;seen.delete(p.key);cancel();activatePremium();begin(p);player();return}const p=lastPlayed?.marker&&P.credits[hid(lastPlayed.key)]?replayFor(hid(lastPlayed.key),lastPlayed.i):lastPlayed?.line?lastPlayed:scopeReplayRows()[0];if(p)playReplay(p)};
  $('mute').onclick=()=>{muted=!muted;if(clip)clip.volume=voiceLevel();$('mute').setAttribute('aria-pressed',muted);$('mute').setAttribute('aria-label',muted?'Unmute narration':'Mute from next sentence')};
 }
 const paths={
@@ -3153,7 +3173,7 @@ function markCurrentPlace(){
  markFeedback('Place saved to Journal')
 }
 function renderJournal(){
- txt('journalSummary',markerCount()+' Mile Markers Collected');txt('savedPlaceCount',P.savedPlaces.length);
+ txt('journalSummary',markerCount()+' Mile Markers Collected');txt('savedPlaceCount',P.savedPlaces.length);renderCollectedStories();
  const list=$('savedPlaceList');list.replaceChildren();
  if(!P.savedPlaces.length){const p=document.createElement('p');p.textContent='Nothing saved yet. Tap Mark this place during any journey.';list.append(p)}
  for(const p of P.savedPlaces){
@@ -3230,5 +3250,122 @@ function deleteSavedPlace(){
  $('savedPlaceDialog').close();renderJournal()
 }
 
+
+// Ready markers are retained for the current journey once its automatic approach trigger is reached.
+// The manual list also includes currently unlocked markers, but does not auto-trigger them early.
+function availableMarkers(manual=true){
+ if(!route||!loc||mystery()||trialMode)return [];
+ const rows=geography(),byKey=new Map(rows.map(q=>[q.s.key,q]));
+ const valid=q=>q&&regionVisible(q.i)&&!skipStory(q.s.key)&&!seen.has(q.s.key)&&eligibleText(q)&&q.s.key!==active?.p.key;
+ const retained=[...readyBacklog].map(k=>byKey.get(k)).filter(q=>q&&included(q.i)&&!skipStory(q.s.key)&&!seen.has(q.s.key)&&eligibleText(q)&&q.s.key!==active?.p.key);
+ const fresh=rows.filter(q=>valid(q)&&(q.ready||manual&&q.unlocked)).sort((a,b)=>Number(b.ready)-Number(a.ready)||a.d+a.bias-b.d-b.bias);
+ const all=[...retained,...fresh],used=new Set();
+ return all.filter(q=>{if(used.has(q.s.key))return false;used.add(q.s.key);return true}).map(q=>passage(q.i)).filter(p=>p&&!p.weak);
+}
+function upcomingMarkers(){
+ if(!loc||!route||mystery()||trialMode)return [];
+ return geography().filter(q=>regionVisible(q.i)&&q.ahead&&!q.ready&&!q.unlocked&&!readyBacklog.has(q.s.key)&&!seen.has(q.s.key)&&!skipStory(q.s.key)&&!P.credits[hid(q.s.key)]&&q.s.key!==active?.p.key&&eligibleText(q)).sort((a,b)=>a.delta-b.delta);
+}
+function approachText(q){
+ if(!q)return 'Approaching discovery';
+ if(!q.ahead&&q.delta<0)return 'Outside discovery range · marker behind you';
+ const meters=Math.max(0,q.d-radius());
+ if(meters<1)return 'Approaching discovery · get closer';
+ const ft=Math.max(10,Math.ceil(meters/.3048/10)*10);
+ return 'Get closer · '+(ft>=5280?(ft/5280).toFixed(1)+' mi':ft.toLocaleString()+' ft')+' to range';
+}
+function showApproach(q){
+ if(!q)return;
+ if(!active){txt('current',q.s.name);txt('badge',approachText(q));previewUntil=performance.now()+4500}
+ waitFor(q.s.name+' · '+approachText(q));
+}
+function replaySnapshot(p){
+ return {key:p.key,title:p.title,line:p.line,marker:true,edition:p.edition||'original',mode:P.mode,worldId:P.mode===1?currentWorld().id:null,bookId:P.mode===2?P.bookId:null,label:P.mode===1?currentWorld().name:P.mode===2?book()?.name||'Create':'Explore',i:p.i};
+}
+function replayFor(id,i){
+ const saved=P.replayArchive[id],scope=id.slice(0,id.lastIndexOf('|')),key=id.slice(id.lastIndexOf('|')+1);
+ const old=P.journal.find(p=>p.marker&&p.key===key&&(p.mode===0&&scope==='explore'||p.mode===1&&scope===(p.worldId&&p.worldId!=='glasswater'?'imagine:'+p.worldId:'imagine')||p.mode===2&&scope==='book:'+p.bookId));
+ if(saved||old)return {...(saved||old),replayMode:(saved||old).mode};
+ if(scope.startsWith('book:')){const b=P.books.find(x=>x.id===scope.slice(5)),m=b?.pins.find(x=>x.key===key);if(m)return {key,title:m.name,line:m.text,marker:true,mode:2,replayMode:2,label:b.name,bookId:b.id}}
+ if(scope===scopeId()&&Number.isInteger(i)&&D.sites[i]&&!mystery()){const p=basePassage(i);if(p&&!p.weak)return {...p,mode:P.mode,replayMode:P.mode,label:P.mode===1?currentWorld().name:T()[0]}}
+ // Older Explore collections may predate the replay archive. Use their saved original text when possible.
+ if(scope==='explore'){const j=D.sites.findIndex(x=>x.key===key),site=D.sites[j];if(site?.parts?.length)return {key,title:site.name,line:site.parts.join(' '),marker:true,mode:0,replayMode:0,i:j,label:'Explore'}}
+ return null;
+}
+function allReplayRows(scopeOnly=false){
+ const scope=scopeId(),ids=Object.keys(P.credits).filter(id=>P.credits[id]&&(!scopeOnly||id.startsWith(scope+'|'))),rows=[];
+ for(const id of ids.reverse()){const k=id.slice(id.lastIndexOf('|')+1),i=D.sites.findIndex(s=>s.key===k);const p=replayFor(id,i>=0?i:undefined);if(p?.line&&p.title)rows.push(p)}
+ return rows;
+}
+function scopeReplayRows(){return allReplayRows(true)}
+function preserveInterruptedMarker(){
+ if(active&&!active.replay&&active.p.marker&&!trialMode&&!mystery()&&!seen.has(active.p.key)&&!finishedKeys.has(active.p.key))readyBacklog.add(active.p.key);
+}
+function selectReadyMarker(key){
+ if(on('blocked')||preview)return waitFor('Playback unavailable · finish preview or restore audio.');
+ const p=availableMarkers(true).find(p=>p.key===key);if(!p)return waitFor('This story is not ready. Move closer to its marker.');
+ preserveInterruptedMarker();cancel();readyBacklog.add(key);activatePremium();begin(p);draw();player();
+ if($('storyQueueDialog').open)renderStoryQueue();
+}
+function playReplay(p){
+ if(!p?.line||on('blocked'))return waitFor('This recording is unavailable right now.');
+ preserveInterruptedMarker();cancel();narrationUnavailable=false;previewUntil=0;activatePremium();requestPremiumSession();
+ const i=D.sites.findIndex(s=>s.key===p.key);
+ const q={...p,i:i>=0?i:undefined,automatic:false,replayMode:p.replayMode??p.mode??P.mode};
+ const a=active={p:q,replay:true,replayPaused:false,replayStarted:performance.now(),replayPauseTotal:0,request:clock,left:0,duration:Math.max(3,q.line.split(/\s+/).length/2.45*100/val('rate')),audio:true,leading:false};
+ show(q);lastPlayed=q;sound();syncDesk();waitFor('Replaying collected story · no additional marker credit.');
+ speak(q,ok=>{if(active===a)finishReplay(ok)});
+ player();updateJournalReplay('Loading narration');if($('storyQueueDialog').open)renderStoryQueue();
+}
+function finishReplay(ok,message){
+ if(!active?.replay)return;
+ cancel();quiet=0;narrationUnavailable=!ok&&!message;waitFor(message||(ok?'Replay finished · no additional marker credit.':'Replay audio unavailable · journey continues.'));
+ txt('journalReplayMessage',message||(ok?'Replay finished':'Audio unavailable'));$('journalReplayStatus').hidden=true;
+ if(started){checkpoint();refresh();draw()}player();if($('storyQueueDialog').open)renderStoryQueue();
+}
+function toggleReplayPause(){
+ if(!active?.replay)return;
+ const a=active;a.replayPaused=!a.replayPaused;
+ if(a.replayPaused){a.replayPausedAt=performance.now();pauseSpeech();pauseRecording()}
+ else{a.replayPauseTotal+=performance.now()-a.replayPausedAt;resumeSpeech(true);resumeRecording()}
+ player();updateJournalReplay(a.replayPaused?'Replay paused':'Resuming narration');if($('storyQueueDialog').open)renderStoryQueue();
+}
+function queueRow(list,title,detail,action,kind=''){
+ const b=document.createElement('button');b.type='button';b.className='queueRow '+kind;b.disabled=!action;
+ const symbol=document.createElement('span');symbol.style.flex='0 0 18px';symbol.textContent=kind==='upcoming'?'🔒':kind==='replay'?'↺':'▶';symbol.setAttribute('aria-hidden','true');
+ const text=document.createElement('span'),name=document.createElement('b'),meta=document.createElement('small');name.textContent=title;meta.textContent=detail;text.append(name,meta);b.append(symbol,text);if(action)b.onclick=action;list.append(b);
+}
+function emptyQueue(list,message){const p=document.createElement('p');p.className='queueEmpty';p.textContent=message;list.append(p)}
+function renderStoryQueue(){
+ const ready=availableMarkers(true),up=upcomingMarkers(),replays=scopeReplayRows(),now=$('queueNow'),r=$('queueReadyList'),u=$('queueUpcomingList'),h=$('queueReplayList');
+ now.replaceChildren();r.replaceChildren();u.replaceChildren();h.replaceChildren();
+ if(active){const p=document.createElement('p');p.textContent=(active.replay?'Replaying: ':'Current story: ')+active.p.title;now.append(p);if(active.replay){for(const [label,fn] of [[active.replayPaused?'Resume replay':'Pause replay',toggleReplayPause],['Stop replay',()=>finishReplay(false,'Replay stopped')]]){const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=fn;now.append(b)}}}
+ txt('queueReadyTitle','Available to play · '+ready.length);
+ if(!ready.length)emptyQueue(r,'No unlocked markers waiting. Continue along the route.');
+ for(const p of ready)queueRow(r,p.title,'Ready · '+Math.max(1,Math.round(p.line.split(/\s+/).length/145))+' min approx.',()=>selectReadyMarker(p.key),'available');
+ if(!up.length)emptyQueue(u,'No approaching markers in the current look-ahead range.');
+ for(const q of up.slice(0,8))queueRow(u,passage(q.i)?.title||q.s.name,approachText(q),null,'upcoming');
+ if(!replays.length)emptyQueue(h,'Collected stories will appear here.');
+ for(const p of replays)queueRow(h,p.title,'Collected · replay anytime',()=>playReplay(p),'replay');
+}
+function updateQueueUI(ready){
+ txt('queueCount',ready.length>99?'99+':String(ready.length));$('queueOpen').setAttribute('aria-label','Narration queue · '+ready.length+' available '+(ready.length===1?'story':'stories'));
+ // Rebuild only on meaningful changes so the sheet retains scroll, focus and touch targets.
+ if($('storyQueueDialog').open){const signature=JSON.stringify([ready.map(x=>x.key),upcomingMarkers().slice(0,8).map(q=>[q.s.key,approachText(q)]),active?.p.key,active?.replayPaused,scopeReplayRows().map(p=>p.key)]);
+ if($('storyQueueDialog').dataset.signature!==signature){$('storyQueueDialog').dataset.signature=signature;renderStoryQueue()}}
+}
+function renderCollectedStories(){
+ const list=$('collectedStoryList');list.replaceChildren();const rows=allReplayRows();
+ if(!rows.length)emptyQueue(list,'Collect Mile Markers to hear their stories again here.');
+ for(const p of rows){const b=document.createElement('button');b.type='button';b.className='savedRow';const name=document.createElement('b'),meta=document.createElement('small');name.textContent='↺ '+p.title;meta.textContent=(p.label||'Collected story')+' · Replay narration';b.append(name,meta);b.onclick=()=>playReplay(p);list.append(b)}
+}
+function updateJournalReplay(status){
+ if(!$('journalReplayStatus'))return;const visible=!!active?.replay&&screen==='journal';$('journalReplayStatus').hidden=!visible;if(visible){txt('journalReplayTitle',active.p.title);txt('journalReplayMessage',status);txt('journalReplayPause',active.replayPaused?'Resume narration':'Pause narration')}
+}
+$('queueOpen').onclick=()=>{renderStoryQueue();$('storyQueueDialog').dataset.signature='';$('storyQueueDialog').showModal()};
+$('queueClose').onclick=()=>$('storyQueueDialog').close();
+$('journalReplayPause').onclick=toggleReplayPause;
+$('journalReplayStop').onclick=()=>finishReplay(false,'Replay stopped');
 boot();initAudio();wireHistory();initCues();window.addEventListener('resize',draw);
+
 </script></html>
