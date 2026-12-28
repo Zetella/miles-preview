@@ -712,7 +712,7 @@ body:is([data-page=home],[data-page=setup],[data-page=journal],[data-page=profil
 <button id="savedPlaceDelete">Delete saved place</button></dialog>
 <div id="person" class="sheet" hidden><h1>Traveler profile</h1><button class="audioLink">Journey audio</button> <button class="labLink">Simulator settings</button><h2 id="medal"></h2><p id="totals"></p></div>
 <div id="navBar"><button data-screen="home">⌂ Home</button><button data-screen="journal">▤ Journal</button><button data-screen="profile">♙ Profile</button></div>
-<dialog id="settings"><button class="closePane" aria-label="Close settings">←</button><h2>Settings</h2><label class="preference">Discovery Preferences<select class="rule"><option value="fresh">Fresh Perspective</option><option value="all">All Discoveries</option><option value="new">New Discoveries Only</option></select></label><small id="savedName"></small><button class="resumeSaved">Resume Journey</button><button class="audioLink">Journey audio</button><button class="labLink">Simulator settings & diagnostics</button><small>Choose a route, test narration, or inspect sources.</small><small>Simulator build: atlas-2026-02 · <a href="photos/credits.tsv" target="_blank" rel="noopener">Marker photo credits</a></small></dialog>
+<dialog id="settings"><button class="closePane" aria-label="Close settings">←</button><h2>Settings</h2><label class="preference">Discovery Preferences<select class="rule"><option value="fresh">Fresh Perspective</option><option value="all">All Discoveries</option><option value="new">New Discoveries Only</option></select></label><small id="savedName"></small><button class="resumeSaved">Resume Journey</button><button class="audioLink">Journey audio</button><button class="labLink">Simulator settings & diagnostics</button><small>Choose a route, test narration, or inspect sources.</small><small>Simulator build: atlas-2026-03 · <a href="photos/credits.tsv" target="_blank" rel="noopener">Marker photo credits</a></small></dialog>
 <dialog id="mix">
 <div class="barTitle"><button class="closePane" aria-label="Back">←</button>Journey audio</div>
 <h2>Listening mode</h2>
@@ -1331,7 +1331,7 @@ function progress(){
  $('entries').replaceChildren(...P.journal.map(p=>{let d=document.createElement('details'),s=document.createElement('summary'),v=document.createElement('p');s.textContent=(p.lore?'Local legend':p.label||'Archive')+' · '+p.title+(p.status?' · '+p.status:'');v.textContent=p.line;d.append(s,v);if(p.marker&&p.key){let b=document.createElement('button');b.type='button';b.textContent='Replay narration';b.onclick=()=>playReplay({...p,replayMode:p.mode});d.append(b)}if(p.lore){let a=document.createElement('a');a.href=p.url;a.target='_blank';a.rel='noopener';a.style.color='#ffd17c';a.textContent='Folklore source';d.append(a)}return d}))
 }
 // Current pass, hearing history and permanent credit are independent.
-let visited=new Set(),finishedKeys=new Set(),readyBacklog=new Set();
+let visited=new Set(),finishedKeys=new Set(),readyBacklog=new Set(),heardTopics=new Set();
 P.discoveryRule??='fresh';
 P.hearings??={};
 P.credits??={};
@@ -1358,9 +1358,11 @@ function restoreMarks(r){
  finishedKeys=new Set(r.finished||legacy);
  visited=new Set(r.visited||legacy.filter(k=>P.credits[prior+'|'+k]));
  readyBacklog=new Set(Array.isArray(r.readyBacklog)?r.readyBacklog.filter(k=>typeof k==="string"):[]);
+ heardTopics=new Set(Array.isArray(r.heardTopics)?r.heardTopics.filter(k=>typeof k==="string"):[]);
+ if(!r.heardTopics&&prior==='explore'&&finishedKeys.has('city')&&/Jett Thomas/.test(P.replayArchive['explore|city']?.line||''))heardTopics.add('jett-buildings');
  balanceStamp=''
 }
-function resetMarks(){visited.clear();finishedKeys.clear();seen.clear();readyBacklog.clear();balanceStamp=''}
+function resetMarks(){visited.clear();finishedKeys.clear();seen.clear();readyBacklog.clear();heardTopics.clear();balanceStamp=''}
 const alternate={
  'explore|sta-fort':{id:'builders',title:'The hands behind the fort',line:'Think about the trip each block made before it became part of the Castillo. Workers brought the stone across the water from Anastasia Island. Then they needed something to hold those blocks together. They burned oyster shells for lime and mixed it with sand and water to make mortar.\n\nIndigenous workers, free and enslaved Africans, soldiers, prisoners from Cuba and skilled builders from Spain all took part. Work began in sixteen seventy-two. That first phase alone lasted twenty-three years.'},
  'explore|court':{id:'milburn',title:'A courthouse with a cousin',line:'If the Upson County Courthouse looks familiar, you might have spent time in Abbeville. Frank Milburn designed a courthouse there for Wilcox County, too. Think of the cream-colored brick and those tall bases under the Ionic columns.\n\nInside, the most practical changes came sixty years after this courthouse opened. In nineteen sixty-eight, workers lowered ceilings, rewired the building and brought in fluorescent lighting.'},
@@ -1374,13 +1376,17 @@ function chooseEdition(p){
  (!rec.versions.includes(alt.id)||rec.versions.at(-1)==='original'))return {...p,...alt,dynamicPrefix:'',edition:alt.id};
  return {...p,edition:'original'}
 }
-function award(p){
+function rememberStoryTopics(p){
+ if(P.mode===0&&(p.replayMode??P.mode)===0&&['city','area-thomas'].includes(p.key)&&/Milledgeville/.test(p.line)&&/Franklin College/.test(p.line))heardTopics.add('jett-buildings');
+}
+function award(p,heard){
  if(trialMode||finishedKeys.has(p.key))return;
  const id=hid(p.key),version=p.edition||'original',old=P.hearings[id];
  const status=!old?(P.credits[id]?'Revisit':'First discovery'):old.versions.includes(version)?'Revisit':'New story';
  const rec=old||{plays:0,versions:[]};rec.plays++;
  rec.versions=rec.versions.filter(v=>v!==version).concat(version);
  P.hearings[id]=rec;finishedKeys.add(p.key);readyBacklog.delete(p.key);
+ if(heard)rememberStoryTopics(p);
  if(p.marker)P.replayArchive[id]=replaySnapshot(p);
  if(p.ambientForge){progress();note('Fantasy extra · '+p.title);return}
  tripCount++;let newCredit=false;
@@ -1465,6 +1471,48 @@ story(29,'https://department.va.gov/history/071-dade-pyramids/','Three coquina p
 story('gate-Georgia64','https://www.georgiaencyclopedia.org/articles/business-economy/henry-tift-1841-1922/','Henry Tift established a mill and village, then a cotton mill and bank.','Before Tifton was a name along the interstate, Henry Tift bought pine forest in south Georgia. He built a sawmill, and right alongside it, a village for the people who worked there.','What do lumber, cotton and banking have in common around Tifton? One man had a hand in all three.','When the sawmill prospered, Tift helped establish a cotton mill and a bank. Think about the distance between felling a pine tree and opening a bank. In this town you can follow that whole stretch through one working life.')
 story('gate-Florida352',parks+'silver-springs-state-park/history','Glass-bottom boats on the Silver River have carried visitors for more than a century.','Long before interstate travel, boat operators at Silver Springs had worked out how to turn a trip on the water into a view beneath it.','There’s a wonderfully simple way to watch a spring underwater and keep your shoes dry. Put a window in the floor of a boat.','For more than a century, passengers on the Silver River have looked down through glass. Think how that changes the job of a sightseeing boat. The water itself becomes the attraction.')
 story('gate-Florida387',parks+'paynes-prairie-preserve-state-park','Wild horses and bison live on Paynes Prairie near Gainesville.','Around Gainesville the landscape has a surprise in store. Paynes Prairie is home to herds of wild horses and bison.','Picture a herd of bison out on an open prairie. If your mind went straight to the American West, try moving that picture to Florida.','Paynes Prairie, near Gainesville, supports both bison and wild horses. It’s quite a change from the palms and beaches that tend to get first billing on the postcards.')
+function approvedStory(key,url,parts){editorial.set(key,{url,details:parts.join(' '),parts})}
+approvedStory('gate-Georgia135','https://www.gnfa.com/p/about/our-history',[
+ 'The Georgia National Fair began with a question about where young people could show the animals they had raised.',
+ 'After visiting a livestock show in 1983, Representative Larry Walker thought Georgia needed a better facility. Perry was chosen for the fairgrounds, and the first Georgia National Fair opened there in 1990.'
+]);
+approvedStory('gate-Georgia109','https://www.achp.gov/preserve-america/community/vienna-georgia',[
+ 'In Vienna, a one-room schoolhouse found a second life telling the story of cotton.',
+ 'Local preservationists restored the building as the Georgia State Cotton Museum. Its agricultural artifacts reflect a crop that played an important part in the surrounding county’s economy.'
+]);
+approvedStory('gate-Georgia82','https://npgallery.nps.gov/NRHP/GetAsset/NRHP/82002490_text',[
+ 'Ashburn’s first county jail had a square tower and walls of handmade brick.',
+ 'Turner County was created in 1905, and the new county built its jail the following year. Its carefully detailed brickwork makes it an unusual reminder that even a practical county building could be given an architectural identity.'
+]);
+approvedStory('gate-Florida427','https://www.britannica.com/place/Lake-City-Florida',[
+ 'Lake City once had a very different name: Alligator.',
+ 'The name reaches back to a Seminole community in this area. The later town was incorporated as Lake City in 1859. Accounts differ about why the name changed, so that part of the story remains open.'
+]);
+approvedStory('gate-Florida374','https://myfloridahistory.org/content/micanopy-fl-little-town-time-forgot',[
+ 'The name Micanopy honors a Seminole leader, but the history of this place reaches back further still.',
+ 'When naturalist William Bartram traveled through the area in the 1770s, he described a Seminole village called Cuscowilla. The modern town’s history is part of a much longer human story around the prairie.'
+]);
+approvedStory('gate-Florida387','https://www.floridastateparks.org/learn/geology-paynes-prairie-preserve-state-park',[
+ 'For about twenty years, the prairie near Gainesville was deep enough for boats.',
+ 'Water collected in the basin, creating what people called Alachua Lake. Paddle-boat ferries crossed it until the water drained away in 1891. The ground beneath the prairie helps explain how the same landscape can hold a lake at one time and open grassland at another.'
+]);
+approvedStory('ritz','https://www.ritzthomaston.com/about/',[
+ 'Before it showed movies, the building that became Thomaston’s Ritz Theatre had housed mules.',
+ 'It opened as a cinema in 1927. The first feature was the silent film Tell It to the Marines.',
+ 'According to the theater’s history, an adult ticket cost twenty-five cents and a child’s ticket ten cents. A building with an ordinary working past had become a place for a community to gather around a screen.'
+]);
+approvedStory('park','https://upsoncountyga.org/461/Greatest-Generation-Memorial-Park',[
+ 'Thomaston’s Greatest Generation Memorial remembers the Second World War both overseas and at home.',
+ 'The park stands in what was once Silvertown, a community built for Martha Mills employees. The memorial includes the contribution of the local textile workforce alongside military service.',
+ 'Even the planting carries a piece of local history: ornamental peach trees recall orchards that once occupied the park grounds.'
+]);
+approvedStory('sta-gators','https://alligatorfarm.com/tickets-info/expanded-history/',[
+ 'Saint Augustine’s Alligator Farm began on Anastasia Island in 1893, when George Reddington and Felix Fire started an exhibition of local reptiles.',
+ 'Vacationers once reached the attraction on an island tram. By the early twentieth century, the farm had become an established part of a Saint Augustine holiday.',
+ 'A storm damaged the railway in 1920, ending the tram service to South Beach. The owners moved the attraction farther north on the island, near the lighthouse.'
+]);
+const editorialHolds=new Set(['gate-Georgia101','gate-Georgia41','gate-Georgia18','gate-Georgia5','gate-Florida460','gate-Florida451','gate-Florida435','gate-Florida414','gate-Florida399','gate-Florida341','line-ga-fl','area-vienna','area-villages','gnis331625']);
+const automaticHold=key=>P.mode===0&&(editorialHolds.has(key)||key==='area-thomas'&&heardTopics.has('jett-buildings'));
 const admin=/national register|historic designation|listed (?:on|in|as)|designation date|contributing (?:property|building)|census.designated|parcel (?:id|number)|reference (?:no|number)|nationally listed|NRHP|added to the register|property identification/i;
 const interest=/shel[l]|wood|roof|architec|brick|stone|rail|farm|industry|cattle|mill\b|train|timber|timucua|worke[dr]|lived|famil|civil rights|attack|surviv|battl|burned|hurricane|flood|forge|manufactur|engineer|weapon|fire\b|labor|invent|ship|built (?:by|for|from|with)|soldier|prison|harbor|fishing|traded|wildlife|habitat|forest|migrat|spring water|bird|turtle|canoe|tavern|kitchen|freedom|slavery|protest/i;
 function splitFacts(raw){return (raw||'').replace(/\s+/g,' ').split(/(?<!\bSt)(?<!\bDr)(?<!\bMr)(?<=[.!?])\s+(?=[A-Z0-9])/).filter(Boolean)}
@@ -1482,7 +1530,7 @@ function assess(i,mode=P.mode){
  if(reviews.has(k))return reviews.get(k);
  let e=editorial.get(s.key),raw=[s.raw,s.extra].filter(Boolean).join('\n'),source=splitFacts(raw),excluded=source.filter(v=>admin.test(v)),parts=[],details='',reason='',n=idx('depth')+1;
  if(s.date)excluded=[s.raw];
- if(e){parts=[cur?e.c:e.h,e.more];details=e.details}
+ if(e){parts=e.parts||[cur?e.c:e.h,e.more];details=e.details}
  else if(s.web||s.date||s.extra){
   let available=splitFacts(s.extra||s.raw).filter(x=>!admin.test(x)&&interest.test(x)&&x.length>48&&x.length<385&&/[.!?]$/.test(x)&&!/^it |^they |^he |^she /i.test(x));
   if(cur)available.sort((a,b)=>Number(/wildlife|water|roof|stone|timber|bird|forest/i.test(b))-Number(/wildlife|water|roof|stone|timber|bird|forest/i.test(a)));
@@ -1498,6 +1546,12 @@ function assess(i,mode=P.mode){
    if(cur&&atlas[i]&&!admin.test(atlas[i][1]))parts=[atlas[i][1],...good.slice(i===30?2:1)]
   }
  }
+ if(cur&&s.key==='sta-school'&&parts[1])parts[1]=parts[1].replace('Those logs are bald cypress and red cedar. ','');
+ if(s.key==='sta-ponce'&&parts[1]){
+  if(cur)parts[1]=parts[1].replace('Henry Flagler opened the hotel in 1888. ','');
+  parts[1]=parts[1].replace('Thomas Edison installed the electrical system.','The Edison Electric Company installed its electric lighting system.');
+ }
+ if(s.key==='city'&&parts[3])parts[3]=parts[3].replace('East Thomaston and Silvertown grew as company towns.','Thomaston Mills established East Thomaston as a company town.').replace('In Silvertown, the product was something you might be riding on right now. The workers at Martha Mills made cord for tires. ','');
  if(!parts.length)reason=s.highway?'Junction data only. No local story verified.':excluded.length?'Administrative material only. Keep the pin and look for another story.':'Too little context for a spoken story.';
  let line=parts.slice(0,n).join('\n\n');
  const out={ok:!!line,line,details:details||parts.slice(0,n).join(' '),excluded:[...new Set(excluded)],raw,url:e?.url||s.extraURL||s.url,reason};
@@ -1803,13 +1857,14 @@ function basePassage(i){
  return {i,key:s.key,title:title||s.name,line:a.line||a.reason,marker:true,weak:!a.ok}
  }
  let here=distance(s.p,loc)<1800,audit=assess(i),line=audit.line;
+ if(s.key==='city'&&heardTopics.has('jett-buildings'))line=line.replace("Even the town's name has a connection to construction. Jett Thomas helped build Georgia's state capitol back when the capital city was Milledgeville. He also worked on Franklin College in Athens. Here in the town named for him","Here in Thomaston");
  if(!audit.ok)return {i,key:s.key,title:s.name,marker:true,weak:true,line:'Map location only. '+audit.reason};
  if(here)line=line.replace(/(?:located |situated )?in (?:St\.|Saint) Augustine, Florida/gi,'here in Saint Augustine').replace(/in Thomaston, Georgia/gi,'here in Thomaston');
  if(here&&i===30&&P.mode===0)line=line.replace('The walls of the Castillo de San Marcos','Here in Saint Augustine, the walls of the Castillo de San Marcos');
  let at=anchor(i),d=distance(loc,at),a=Math.atan2((at[0]-loc[0])*Math.cos(loc[1]*Math.PI/180),at[1]-loc[1])*180/Math.PI,angle=((a-bearing+540)%360)-180;
  let dynamicPrefix='';
  if(!s.center&&!s.highway&&!deferred.has(s.key)&&i!==0&&i!==32&&i!==30&&d>70&&d<280&&Math.abs(angle)<62&&Math.abs(angle)>16&&d*Math.abs(Math.sin(angle*Math.PI/180))>35){dynamicPrefix=angle<0?'Just ahead on our left. ':'Up ahead on our right. ';line=dynamicPrefix+line}
- return {key:s.key,i,title:s.name,line,dynamicPrefix,grade:s.grade>=10?2:s.grade>=8?1:0,marker:true}
+ return {key:s.key,i,title:s.name,line,dynamicPrefix,url:audit.url,grade:s.grade>=10?2:s.grade>=8?1:0,marker:true}
 }
 function show(p){
  if(!p)return;last=p;if(!P.mode&&p.i!=null&&!$('inspectBox').open)$('inspect').value=p.i;$('story').scrollTop=0;let site=D.sites[p.i];txt('kind',P.mode===1?'Fiction · '+currentWorld().name:P.mode===2?'Your story':p.lore?'Local legend • Folklore':(site?.center?'Regional story • ':'')+(fiction()?'Fiction • ':'')+(p.marker?'Mile Marker':'Ambient Discovery'));txt('title',p.title);txt('story',p.line);txt('raw',site?.raw||'No landmark source for this passage.');$('source').hidden=!!P.mode||!site&&!p.lore;$('source').href=p.url||site?.url||'#'
@@ -1868,6 +1923,10 @@ for(const [slug,area,title,x,y,limit,kind,ref,h,c,tail,dream] of regionalData){
  editorial.set(key,{url,details:h+' '+tail,h,c,more:tail});
  atlas[i]=[area,h,dream]
 }
+approvedStory('area-cordele','https://www.georgiaencyclopedia.org/articles/counties-cities-neighborhoods/cordele/',[
+ 'Cordele’s name began with a person, not a crop. It honors Cordelia, the daughter of railroad president Samuel Hawkins.',
+ 'Rail lines helped bring the town into being. Later, the surrounding farms gave Cordele another identity: the city calls itself the Watermelon Capital of the World.'
+]);
 const isArea=i=>!!D.sites[i]?.center;
 let balance={add:new Set(),available:[],physical:[],rate:0},lastArea=-Infinity,balanceStamp='',reachRows=[];
 function pointAlong(at){
@@ -1915,7 +1974,7 @@ function adaptive(){
  let quality=i=>assess(i).ok;
  for(let [i,r] of roadIndex.entries()){
   if(!included(i)||isArea(i)||r.gap>ridge()||r.along<pos||r.along>windowEnd)continue;
-  physical.push(i);if(quality(i)&&unused(i))ready.push(i)
+  physical.push(i);if(quality(i)&&unused(i)&&!automaticHold(D.sites[i].key))ready.push(i)
  }
  // Use the same physical coverage when distributing optional regional pins.
  const coverage=P.mode===1?physical.filter(i=>unused(i)&&assess(i,0).ok):ready;
@@ -1941,6 +2000,7 @@ function adaptive(){
    if(available.length>=wanted)break;
    let r=roadIndex[i];
    if(r.centerGap>band*mile||busy.some(m=>Math.abs(r.along-m)<separation))continue;
+   if(automaticHold(D.sites[i].key)){add.add(i);continue}
    add.add(i);available.push(i);busy.push(r.along)
   }
  }
@@ -1948,7 +2008,7 @@ function adaptive(){
  if(adaptiveOn&&!random)for(let i of balance.add){if(areaUsed(i)&&!earned(D.sites[i].key))continue;
   let r=roadIndex[i];if(r?.relevant&&r.along>=pos-1500&&r.along<=windowEnd&&r.along-pos<Math.max(radius(),v*24))add.add(i)
  }
- let availableNow=[...add].filter(i=>roadIndex[i].along>=pos&&roadIndex[i].along<=windowEnd&&unused(i));
+ let availableNow=[...add].filter(i=>roadIndex[i].along>=pos&&roadIndex[i].along<=windowEnd&&unused(i)&&!automaticHold(D.sites[i].key));
  let count=Math.min(limit,ready.length+availableNow.length);
  let environment=dense?'Landmark-rich':corridor()?'Highway':baseline<2?'Sparse corridor':'Community';
  balance={physical,ready,available:availableNow,add,scope,seconds,environment,baseline,count,rate:seconds>0?count*3600/seconds:0,need,span};
@@ -1958,6 +2018,7 @@ function areaUsed(i){
 }
 function regionVisible(i){return included(i)&&(!isArea(i)||balance.add.has(i))}
 function areaReady(i){
+ if(automaticHold(D.sites[i].key))return false;
  if(!isArea(i))return true;
  if(areaUsed(i)||!balance.add.has(i)||!on('adaptive')||idx('discovery')===2||!isFinite(wait)||!on('auto'))return false;
  if(clock-lastArea<Math.min(90,3600/val('target'))||seen.size&&quiet<Math.min(wait,D.gaps[idx('pace')][0]))return false;
@@ -1968,7 +2029,7 @@ function regionAmbient(){
  if(!on('adaptive')||idx('discovery')===2||trialMode||!isFinite(wait)||balance.baseline>=balance.need||clock-lastArea<Math.min(90,3600/val('target')))return null;
  let ids=reachRows.filter(i=>{
   let s=D.sites[i],r=roadIndex[i];
-  return !skipStory(s.key)&&!seen.has(s.key)&&!held.has(s.key)&&active?.p.key!==s.key&&distance(loc,s.center)<=Math.min(s.limit,balance.scope*mile)&&r.along<pos-Math.max(80,avgSpeed()*.44704*7)
+  return !automaticHold(s.key)&&assess(i).ok&&!skipStory(s.key)&&!seen.has(s.key)&&!held.has(s.key)&&active?.p.key!==s.key&&distance(loc,s.center)<=Math.min(s.limit,balance.scope*mile)&&r.along<pos-Math.max(80,avgSpeed()*.44704*7)
  });
  ids.sort((a,b)=>preferenceScore(D.sites[a])-preferenceScore(D.sites[b])||roadIndex[b].along-roadIndex[a].along);
  if(!ids.length)return null;
@@ -2015,7 +2076,7 @@ function prepareRoad(){
 }
 function roadExtras(local,pref){
  if(pref!==2&&!(pref===3&&seq%3===2)&&!local.length){
- let regional=roadIndex.map((v,i)=>({...v,i,s:D.sites[i]})).filter(q=>q.s.highway&&q.gap<300&&q.along<pos-2500&&pos-q.along<50000&&assess(q.i).ok&&!seen.has(q.s.key)&&!skipStory(q.s.key)).sort((a,b)=>b.along-a.along)[0];
+ let regional=roadIndex.map((v,i)=>({...v,i,s:D.sites[i]})).filter(q=>q.s.highway&&!automaticHold(q.s.key)&&q.gap<300&&q.along<pos-2500&&pos-q.along<50000&&assess(q.i).ok&&!seen.has(q.s.key)&&!skipStory(q.s.key)).sort((a,b)=>b.along-a.along)[0];
  if(regional){let p=passage(regional.i);local.push({...p,marker:false,title:'Regional story · '+p.title})}
  }
  if(on('trivia')&&!local.length&&D.facts.every((v,i)=>skipStory('fact-'+i)||seen.has('fact-'+i))){
@@ -2026,7 +2087,7 @@ function roadExtras(local,pref){
 
 function checkpoint(){
  if(trialMode||stopped||!route||!started)return;
- P.resume={visited:[...visited],finished:[...finishedKeys],readyBacklog:[...readyBacklog],seq,lastAreaAge:clock-lastArea,gateAge:clock-lastGate,bookId:P.mode===2?P.bookId:null,worldId:P.mode===1?currentWorld().id:null,quiet,wait:Number.isFinite(wait)?wait:null,backlog:[...held].map(([k,until])=>[k,Math.max(0,until-clock)]),destination:$('destination').value,travel:idx('travel'),route:idx('route'),direction:idx('dir'),pos,seen:[...seen],speed:val('speed'),mode:P.mode,depth:idx('depth'),pace:idx('pace'),count:tripCount};save()
+ P.resume={visited:[...visited],finished:[...finishedKeys],readyBacklog:[...readyBacklog],heardTopics:[...heardTopics],seq,lastAreaAge:clock-lastArea,gateAge:clock-lastGate,bookId:P.mode===2?P.bookId:null,worldId:P.mode===1?currentWorld().id:null,quiet,wait:Number.isFinite(wait)?wait:null,backlog:[...held].map(([k,until])=>[k,Math.max(0,until-clock)]),destination:$('destination').value,travel:idx('travel'),route:idx('route'),direction:idx('dir'),pos,seen:[...seen],speed:val('speed'),mode:P.mode,depth:idx('depth'),pace:idx('pace'),count:tripCount};save()
 }
 window.addEventListener('pagehide',checkpoint);
 function loadRoute(){
@@ -2088,6 +2149,7 @@ function timed(p){
  const s=D.sites[p.i],late=passing.has(s.key);
  if(s.center||P.mode)return {...p,automatic:true};let phrase=late?(s.type==='Gateway'?'We just passed the junction for '+s.name.split(' ·')[0]+'. ':'A moment ago we passed near '+s.name+'. '):s.type==='Gateway'?'Coming up, the junction for '+s.name.split(' ·')[0]+'. ':'';
  if(s.type==='Gateway'&&!late&&!editorial.has(s.key))phrase='';
+ if(s.type==='Gateway'&&editorial.get(s.key)?.parts)phrase='';
  let line=canonicalStory(p);
  return {...p,automatic:true,dynamicPrefix:'',line:premiumMatch({...p,line,dynamicPrefix:''})?line:phrase+line}
 }
@@ -2095,7 +2157,7 @@ function startTrial(){
  if(on('blocked'))return txt('observed','Turn off Simulate interruption before running a trial.');
  
  if(!trialMode){
- pauseTrip();trialSave={simTestRate,readyBacklog:[...readyBacklog],route:idx('route'),dir:idx('dir'),pos,travel:idx('travel'),speed:val('speed'),spoken:on('spoken'),auto:on('auto'),mode:P.mode,worldId:currentWorld().id,started,visited:[...visited],finished:[...finishedKeys],seen:[...seen],count:tripCount,time:idx('time'),wait,quiet,clock,stopped,held:[...held],resume:P.resume};
+ pauseTrip();trialSave={simTestRate,readyBacklog:[...readyBacklog],heardTopics:[...heardTopics],route:idx('route'),dir:idx('dir'),pos,travel:idx('travel'),speed:val('speed'),spoken:on('spoken'),auto:on('auto'),mode:P.mode,worldId:currentWorld().id,started,visited:[...visited],finished:[...finishedKeys],seen:[...seen],count:tripCount,time:idx('time'),wait,quiet,clock,stopped,held:[...held],resume:P.resume};
  }
  window.testingArrival=trialMode=true;started=false;halt();change(0);decorate();$('route').selectedIndex=8;$('dir').selectedIndex=0;$('time').selectedIndex=0;
  let speed=[3,12,25,65,65][idx('trialSpeed')];trialSlow=idx('trialSpeed')===4;
@@ -2207,7 +2269,7 @@ function extras(){if(P.mode===1)return fantasyExtras();if(P.mode)return [];
   return step()<6?[{...chapter(area,false),key:'chapter-'+step()}]:[]
  }
  let preference=idx('discovery'),radii=preference===1?[8000,20000,50000,90000]:[1200,4000,12000,25000];
- let local=preference===2||preference===3&&seq%3===2?[]:D.ambient.map(([i,m,title,line])=>{let s=D.sites[i],d=distance(s.p,loc),band=radii.findIndex(r=>r>=d);return {key:'ambient-'+s.key,i,title,line,grade:0,marker:false,weight:band*10+(m===P.mode?0:3)+d/1e5,ok:!admin.test(line)&&!(roadIndex[i]?.gap<240&&roadIndex[i].along>pos)&&band>=0&&!seen.has(s.key)&&!skipStory(s.key)&&!route.stops.some(stop=>stop[0]===i)}}).filter(p=>p.ok&&!skipStory(p.key)&&!seen.has(p.key)).sort((a,b)=>a.weight-b.weight);
+ let local=preference===2||preference===3&&seq%3===2?[]:D.ambient.map(([i,m,title,line])=>{let s=D.sites[i],d=distance(s.p,loc),band=radii.findIndex(r=>r>=d);return {key:'ambient-'+s.key,i,title,line,grade:0,marker:false,weight:band*10+(m===P.mode?0:3)+d/1e5,ok:!automaticHold(s.key)&&!admin.test(line)&&!(roadIndex[i]?.gap<240&&roadIndex[i].along>pos)&&band>=0&&!seen.has(s.key)&&!skipStory(s.key)&&!route.stops.some(stop=>stop[0]===i)}}).filter(p=>p.ok&&!skipStory(p.key)&&!seen.has(p.key)).sort((a,b)=>a.weight-b.weight);
  if(!(preference===3&&seq%3===2)){
  const p=regionAmbient();if(p)local.unshift(p)
  }
@@ -2408,7 +2470,7 @@ function speakBrowser(p,after){
 function cancel(){clearCue();serial++;premiumActivation++;clearTimeout(speechTimer);clearTimeout(clipTimer);clipSession=null;if(clip){clip.pause();clip=null}if(premiumAudio&&!premiumAudio.paused)premiumAudio.pause();utterance=null;speechSession=null;synth?.cancel();active=null;preview=false;txt('listen','▶ Listen');txt('premiumtest','Test Premium Narrator');syncDesk()}
 function halt(){cancel();run=false;syncDesk();txt('run','▶ Start');if(bed){bed.pause();bed=null}}
 function complete(){
- if(!active)return;if(active.replay)return finishReplay(true);let p=active.p;active=null;sound();award(p);seen.add(p.key);quiet=0;pickDelay();if(started)checkpoint();else save();refresh();draw();waitFor('Story finished · quiet interval started.')
+ if(!active)return;if(active.replay)return finishReplay(true);let p=active.p,heard=active.audio;active=null;sound();award(p,heard);seen.add(p.key);quiet=0;pickDelay();if(started)checkpoint();else save();refresh();draw();waitFor('Story finished · quiet interval started.')
 }
 function begin(p){
  if(!p||p.weak||active||preview||on('blocked'))return;if(mystery()&&(!P.caseNow||caseDone()||p.number!==P.caseNow.clues.length))return waitFor('Open a case or review the case journal.');
@@ -3466,8 +3528,8 @@ function deleteSavedPlace(){
 function availableMarkers(manual=true){
  if(!route||!loc||mystery()||trialMode)return [];
  const rows=geography(),byKey=new Map(rows.map(q=>[q.s.key,q]));
- const valid=q=>q&&regionVisible(q.i)&&!skipStory(q.s.key)&&!seen.has(q.s.key)&&eligibleText(q)&&q.s.key!==active?.p.key;
- const retained=[...readyBacklog].map(k=>byKey.get(k)).filter(q=>q&&included(q.i)&&!skipStory(q.s.key)&&!seen.has(q.s.key)&&eligibleText(q)&&q.s.key!==active?.p.key);
+ const valid=q=>q&&regionVisible(q.i)&&(manual||!automaticHold(q.s.key))&&!skipStory(q.s.key)&&!seen.has(q.s.key)&&eligibleText(q)&&q.s.key!==active?.p.key;
+ const retained=[...readyBacklog].map(k=>byKey.get(k)).filter(q=>q&&included(q.i)&&(manual||!automaticHold(q.s.key))&&!skipStory(q.s.key)&&!seen.has(q.s.key)&&eligibleText(q)&&q.s.key!==active?.p.key);
  const fresh=rows.filter(q=>valid(q)&&(q.ready||manual&&q.unlocked)).sort((a,b)=>Number(b.ready)-Number(a.ready)||a.d+a.bias-b.d-b.bias);
  const all=[...retained,...fresh],used=new Set();
  return all.filter(q=>{if(used.has(q.s.key))return false;used.add(q.s.key);return true}).map(q=>passage(q.i)).filter(p=>p&&!p.weak);
@@ -3529,6 +3591,7 @@ function playReplay(p){
 }
 function finishReplay(ok,message){
  if(!active?.replay)return;
+ if(ok&&started&&!trialMode)rememberStoryTopics(active.p);
  cancel();quiet=0;narrationUnavailable=!ok&&!message;waitFor(message||(ok?'Replay finished · no additional marker credit.':'Replay audio unavailable · journey continues.'));
  txt('journalReplayMessage',message||(ok?'Replay finished':'Audio unavailable'));$('journalReplayStatus').hidden=true;
  if(started){checkpoint();refresh();draw()}player();if($('storyQueueDialog').open)renderStoryQueue();
