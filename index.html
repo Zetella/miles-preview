@@ -712,7 +712,7 @@ body:is([data-page=home],[data-page=setup],[data-page=journal],[data-page=profil
 <button id="savedPlaceDelete">Delete saved place</button></dialog>
 <div id="person" class="sheet" hidden><h1>Traveler profile</h1><button class="audioLink">Journey audio</button> <button class="labLink">Simulator settings</button><h2 id="medal"></h2><p id="totals"></p></div>
 <div id="navBar"><button data-screen="home">⌂ Home</button><button data-screen="journal">▤ Journal</button><button data-screen="profile">♙ Profile</button></div>
-<dialog id="settings"><button class="closePane" aria-label="Close settings">←</button><h2>Settings</h2><label class="preference">Discovery Preferences<select class="rule"><option value="fresh">Fresh Perspective</option><option value="all">All Discoveries</option><option value="new">New Discoveries Only</option></select></label><small id="savedName"></small><button class="resumeSaved">Resume Journey</button><button class="audioLink">Journey audio</button><button class="labLink">Simulator settings & diagnostics</button><small>Choose a route, test narration, or inspect sources.</small><small>Simulator build: atlas-2026-03 · <a href="photos/credits.tsv" target="_blank" rel="noopener">Marker photo credits</a></small></dialog>
+<dialog id="settings"><button class="closePane" aria-label="Close settings">←</button><h2>Settings</h2><label class="preference">Discovery Preferences<select class="rule"><option value="fresh">Fresh Perspective</option><option value="all">All Discoveries</option><option value="new">New Discoveries Only</option></select></label><small id="savedName"></small><button class="resumeSaved">Resume Journey</button><button class="audioLink">Journey audio</button><button class="labLink">Simulator settings & diagnostics</button><small>Choose a route, test narration, or inspect sources.</small><small>Simulator build: atlas-2026-04 · <a href="photos/credits.tsv" target="_blank" rel="noopener">Marker photo credits</a></small></dialog>
 <dialog id="mix">
 <div class="barTitle"><button class="closePane" aria-label="Back">←</button>Journey audio</div>
 <h2>Listening mode</h2>
@@ -1518,6 +1518,8 @@ const interest=/shel[l]|wood|roof|architec|brick|stone|rail|farm|industry|cattle
 function splitFacts(raw){return (raw||'').replace(/\s+/g,' ').split(/(?<!\bSt)(?<!\bDr)(?<!\bMr)(?<=[.!?])\s+(?=[A-Z0-9])/).filter(Boolean)}
 function assess(i,mode=P.mode){
  let site=D.sites[i];
+ // Map-only entries must not become spoken filler, including manual and simulator paths.
+ if(mode===0&&!site.custom&&editorialHolds.has(site.key))return {ok:false,line:'',raw:site.raw||site.name,details:'',excluded:[],reason:'Map location only · awaiting a verified story.',url:site.url};
  const dv=!site.custom&&site.dev&&(mode===0?site.dev.explore:mode===1&&!worldCustom()?site.dev.imagine:'');
  if(dv){const line=dv.split(/\n\s*\n/).map(x=>x.trim()).filter(Boolean).slice(0,mode===1?3+idx('depth'):idx('depth')+1).join('\n\n');return {ok:!!line,line,raw:site.raw||site.name,details:'Developer edit',excluded:[],reason:line?'':'No narration.',url:site.url}}
  if(mode!==0||site.custom){
@@ -1536,7 +1538,7 @@ function assess(i,mode=P.mode){
   if(cur)available.sort((a,b)=>Number(/wildlife|water|roof|stone|timber|bird|forest/i.test(b))-Number(/wildlife|water|roof|stone|timber|bird|forest/i.test(a)));
   if(available.length&&available.join(' ').length>=90){details=available.slice(0,2).join(' ');parts=[(cur?'One detail worth listening for at ':'A piece of the story of ')+s.name+'. '+available[0].replace(/\s*\([^)]{1,60}\)/g,''),...available.slice(1,2)]}
  }else if(s.highway){
-  if(s.type==='Gateway')parts=[s.parts[1],s.parts[2]].filter(Boolean);else if(s.type==='Boundary')parts=cur?[s.parts[1],s.parts[0]]:[s.parts[0]];
+  // Junction and boundary metadata are for the map; only curated editorial stories can speak.
  }else if(s.history)parts=[cur?s.curious:s.history];
  else if(s.parts){
   let good=s.parts.flatMap(x=>[splitFacts(x).filter(v=>!admin.test(v)).join(' ')]).filter(Boolean);
@@ -2148,8 +2150,7 @@ function reportTime(){
 function timed(p){
  const s=D.sites[p.i],late=passing.has(s.key);
  if(s.center||P.mode)return {...p,automatic:true};let phrase=late?(s.type==='Gateway'?'We just passed the junction for '+s.name.split(' ·')[0]+'. ':'A moment ago we passed near '+s.name+'. '):s.type==='Gateway'?'Coming up, the junction for '+s.name.split(' ·')[0]+'. ':'';
- if(s.type==='Gateway'&&!late&&!editorial.has(s.key))phrase='';
- if(s.type==='Gateway'&&editorial.get(s.key)?.parts)phrase='';
+ if(s.highway)phrase=''; // Never announce a junction as a substitute for storytelling
  let line=canonicalStory(p);
  return {...p,automatic:true,dynamicPrefix:'',line:premiumMatch({...p,line,dynamicPrefix:''})?line:phrase+line}
 }
@@ -2451,6 +2452,7 @@ function premiumMatches(p){
 }
 function premiumMatch(p){return premiumMatches(p)[0]||null}
 function speak(p,after){
+ if((p.replayMode??P.mode)===0&&p.line&&/the link on our map is|their numbers put the two roughly|the exit numbering starts a different count/i.test(p.line)){note('Retired junction announcement suppressed.',true);after(false);return false}
  const matches=premiumMatches(p);
  if(matches.length){if(speechSession||synth?.speaking||synth?.pending)synth?.cancel();playPremiumChoices(matches,after,()=>speakBrowser(p,after));return true}
  if($('voice').value==='premium'&&p.marker&&(p.replayMode??P.mode)===0)note('No matching recording for '+p.key+'; using Browser Narrator.',true);
@@ -2486,7 +2488,7 @@ function begin(p){
  if(!active)return;waitFor(active.audio?'Starting narration · journey continues while audio starts.':'Silent timing · '+Math.ceil(active.left)+' simulated seconds.');refresh()
 }
 function schedule(){if(trialMode){
- if(!active&&!preview&&!on('blocked')&&geography()[trialTarget].ready)begin(timed(passage(trialTarget)));return
+ if(!active&&!preview&&!on('blocked')&&geography()[trialTarget].ready&&!automaticHold(D.sites[trialTarget].key)&&assess(trialTarget).ok)begin(timed(passage(trialTarget)));return
  }
  if(mystery()&&!active&&!preview&&!on('blocked'))return caseStart();
  if(active||preview)return;
@@ -3557,6 +3559,16 @@ function replaySnapshot(p){
 function replayFor(id,i){
  const saved=P.replayArchive[id],scope=id.slice(0,id.lastIndexOf('|')),key=id.slice(id.lastIndexOf('|')+1);
  const old=P.journal.find(p=>p.marker&&p.key===key&&(p.mode===0&&scope==='explore'||p.mode===1&&scope===(p.worldId&&p.worldId!=='glasswater'?'imagine:'+p.worldId:'imagine')||p.mode===2&&scope==='book:'+p.bookId));
+ if(scope==='explore'){
+  const j=D.sites.findIndex(x=>x.key===key),site=D.sites[j],record=saved||old;
+  if(editorialHolds.has(key))return null;
+  // Old saved highway recordings may contain the retired exit-announcement templates.
+  if(site?.highway){
+   const a=assess(j,0);
+   if(!a.ok)return null;
+   return {key,title:site.name,line:a.line,marker:true,mode:0,replayMode:0,i:j,label:'Explore'};
+  }
+ }
  if(saved||old)return {...(saved||old),replayMode:(saved||old).mode};
  if(scope.startsWith('book:')){const b=P.books.find(x=>x.id===scope.slice(5)),m=b?.pins.find(x=>x.key===key);if(m)return {key,title:m.name,line:m.text,marker:true,mode:2,replayMode:2,label:b.name,bookId:b.id}}
  if(scope===scopeId()&&Number.isInteger(i)&&D.sites[i]&&!mystery()){const p=basePassage(i);if(p&&!p.weak)return {...p,mode:P.mode,replayMode:P.mode,label:P.mode===1?currentWorld().name:T()[0]}}
@@ -3667,7 +3679,7 @@ function nextSimMarker(){
  // Match the normal automatic route corridor; an off-route marker is not a valid jump target.
  // Regional entries are included only when already offered by the discovery engine.
  return rows.filter(q=>q.s&&Number.isFinite(q.r.along)&&q.r.along>=pos&&q.r.along<=L&&
-  q.r.gap<=ridge()&&regionVisible(q.i)&&!seen.has(q.s.key)&&!skipStory(q.s.key)&&q.s.key!==active?.p.key&&eligibleText(q))
+  q.r.gap<=ridge()&&regionVisible(q.i)&&!automaticHold(q.s.key)&&!seen.has(q.s.key)&&!skipStory(q.s.key)&&q.s.key!==active?.p.key&&eligibleText(q))
   .sort((a,b)=>a.r.along-b.r.along||a.r.gap-b.r.gap)[0]||null;
 }
 function jumpToNextSimMarker(){
