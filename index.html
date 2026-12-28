@@ -475,6 +475,12 @@ body[data-page=profile] #person h1,body[data-page=profile] #person h2{color:var(
 #markerUndo,#placeUndo{margin:8px 0;min-height:44px}
 #launch #builderChoices button[data-art] .jbIcon{background-image:none;background-color:#ede5d6;color:var(--builderTint)}
 #forgeDialog #forgeContextArt{display:none}
+#launch{background-color:var(--miles-navy);background-image:linear-gradient(180deg,#102a43a6 0%,#102a4350 24%,#fbf1dfe8 56%,#fbf1dff5 100%),var(--builderArt)}
+#builderHead{background:#102a43ed;border-bottom:1px solid #d6ad70;color:var(--miles-ivory)}
+#builderHead h1{color:var(--miles-ivory)}
+#launch #builderChoices button{border-color:#d1b995;box-shadow:0 3px 9px #102a4320}
+#builderProgress span.on{background:var(--builderTint)}
+#map{touch-action:none}
 @media(max-width:350px){#hub #cards .card b{font-size:20px}#hub #cards .card small{font-size:12px}#hub #cards .card .destinationIcon{width:50px;height:50px}}
 @media(prefers-reduced-motion:no-preference){#builderChoices>button,#forgeChoices>button{animation:milesPageIn .18s ease-out}@keyframes milesPageIn{from{opacity:0;transform:translateX(6px)}to{opacity:1;transform:none}}}
 @media(prefers-reduced-motion:reduce){#hub #cards .card .destinationIcon{transition:none}}
@@ -587,7 +593,7 @@ body[data-page=profile] #person h1,body[data-page=profile] #person h2{color:var(
 <button id="savedPlaceDelete">Delete saved place</button></dialog>
 <div id="person" class="sheet" hidden><h1>Traveler profile</h1><button class="audioLink">Journey audio</button> <button class="labLink">Simulator settings</button><h2 id="medal"></h2><p id="totals"></p></div>
 <div id="navBar"><button data-screen="home">⌂ Home</button><button data-screen="journal">▤ Journal</button><button data-screen="profile">♙ Profile</button></div>
-<dialog id="settings"><button class="closePane" aria-label="Close settings">←</button><h2>Settings</h2><label class="preference">Discovery Preferences<select class="rule"><option value="fresh">Fresh Perspective</option><option value="all">All Discoveries</option><option value="new">New Discoveries Only</option></select></label><small id="savedName"></small><button class="resumeSaved">Resume Journey</button><button class="audioLink">Journey audio</button><button class="labLink">Simulator settings & diagnostics</button><small>Choose a route, test narration, or inspect sources.</small></dialog>
+<dialog id="settings"><button class="closePane" aria-label="Close settings">←</button><h2>Settings</h2><label class="preference">Discovery Preferences<select class="rule"><option value="fresh">Fresh Perspective</option><option value="all">All Discoveries</option><option value="new">New Discoveries Only</option></select></label><small id="savedName"></small><button class="resumeSaved">Resume Journey</button><button class="audioLink">Journey audio</button><button class="labLink">Simulator settings & diagnostics</button><small>Choose a route, test narration, or inspect sources.</small><small>Simulator build: atlas-2026-01 · <a href="photos/credits.tsv" target="_blank" rel="noopener">Marker photo credits</a></small></dialog>
 <dialog id="mix">
 <div class="barTitle"><button class="closePane" aria-label="Back">←</button>Journey audio</div>
 <h2>Listening mode</h2>
@@ -1085,11 +1091,11 @@ async function loadCloudNarration(){
   const data=await response.json();
   if(!validPremiumIndex(data,'Gemini Cloud')||data.recordings.length>5000)throw Error('Invalid index');
   cloudGeminiIndex=data;note('Cloud narration library loaded: '+data.recordings.length+' recordings.',true);
- }catch(e){note('Cloud narration library unavailable; using bundled audio.',true)}
+ }catch(e){note('Gemini Cloud index loading failed ('+(e.name||'unknown')+'); using bundled audio.',true)}
  finally{clearTimeout(timer)}
 }
 if(location.protocol==='https:')setTimeout(loadCloudNarration,0);
-function premiumLabel(provider){return provider?provider+' Narrator':'Premium Narrator'}
+function premiumLabel(provider){return provider==='Gemini'?'Bundled Gemini Narrator':provider?provider+' Narrator':'Premium Narrator'}
 function playPremiumChoices(matches,after,browserFallback,settings={}){
  const [match,...rest]=matches;
  if(!match){if(browserFallback)browserFallback();else after(false);return}
@@ -1144,7 +1150,7 @@ function watchRecording(s){
 }
 function recordingRecover(s,reason){
  if(clipSession!==s||s.id!==serial)return;
- if(['interrupted','recovering','failed'].includes(s.state))return;note('Audio interruption: '+reason,true);
+ if(['interrupted','recovering','failed'].includes(s.state))return;note((s.premium?premiumLabel(s.provider):'Recorded guide')+' interruption: '+reason,true);
  clearTimeout(clipTimer);s.state='interrupted';s.attempt++;if(s.premium&&!s.audio.paused)s.audio.pause();
  if(!speechAllowed())return;
  if(s.retries>=2){
@@ -1153,7 +1159,7 @@ function recordingRecover(s,reason){
   }
   clipSession=null;clip=null;s.audio.pause();audioMsg('Recording unavailable.');s.after(false);return
  }
- s.retries++;s.state='recovering';note((s.premium?'Premium Narrator':'Recorded guide')+' recovery attempt '+s.retries+'/2.',true);clipTimer=setTimeout(()=>startRecording(s),300);player()
+ s.retries++;s.state='recovering';note((s.premium?premiumLabel(s.provider):'Recorded guide')+' recovery attempt '+s.retries+'/2.',true);clipTimer=setTimeout(()=>startRecording(s),300);player()
 }
 function startRecording(s){
  if(clipSession!==s||s.id!==serial)return;
@@ -1193,7 +1199,7 @@ function note(t,force=false){if(!force&&t===events[0]?.slice(8))return;events.un
 function waitFor(t){if(lastWhy!==t){txt('diag',t);note(t);lastWhy=t}}
 function alias(k){let n=0;for(let c of k)n=(n*31+c.charCodeAt(0))|0;return T()[7]+D.places[n&31]+' '+(D.features[k]||T()[8])}
 function cards(){
- $('cards').innerHTML=D.themes.slice(0,3).map((a,i)=>'<button class="card"><span class="destinationIcon" aria-hidden="true">'+['⛰','✧','✎'][i]+'</span><span class="destinationText"><b>'+a[0]+'</b><small>'+['Discover the stories behind the places you pass.','See the world through your imagination.','Leave your own stories along the way.'][i]+'</small></span></button>').join('');
+ $('cards').innerHTML=D.themes.slice(0,3).map((a,i)=>'<button class="card"><span class="destinationIcon" aria-hidden="true">'+glyph(['explore','imagine','create'][i])+'</span><span class="destinationText"><b>'+a[0]+'</b><small>'+['Discover the stories behind the places you pass.','See the world through your imagination.','Leave your own stories along the way.'][i]+'</small></span></button>').join('');
  [...$('cards').children].forEach((b,i)=>b.onclick=()=>setup(i));
  $('normal').hidden=true;desk();document.body.dataset.night=P.mode
 }
@@ -1246,7 +1252,7 @@ function chooseEdition(p){
  if(!p||p.weak)return p;
  const alt=alternate[hid(p.key)],rec=lifetime(p.key);
  if(alt&&P.discoveryRule==='fresh'&&!trialMode&&rec?.versions.includes('original')&&
- (!rec.versions.includes(alt.id)||rec.versions.at(-1)==='original'))return {...p,...alt,edition:alt.id};
+ (!rec.versions.includes(alt.id)||rec.versions.at(-1)==='original'))return {...p,...alt,dynamicPrefix:'',edition:alt.id};
  return {...p,edition:'original'}
 }
 function award(p){
@@ -1682,8 +1688,9 @@ function basePassage(i){
  if(here)line=line.replace(/(?:located |situated )?in (?:St\.|Saint) Augustine, Florida/gi,'here in Saint Augustine').replace(/in Thomaston, Georgia/gi,'here in Thomaston');
  if(here&&i===30&&P.mode===0)line=line.replace('The walls of the Castillo de San Marcos','Here in Saint Augustine, the walls of the Castillo de San Marcos');
  let at=anchor(i),d=distance(loc,at),a=Math.atan2((at[0]-loc[0])*Math.cos(loc[1]*Math.PI/180),at[1]-loc[1])*180/Math.PI,angle=((a-bearing+540)%360)-180;
- if(!s.center&&!s.highway&&!deferred.has(s.key)&&i!==0&&i!==32&&i!==30&&d>70&&d<280&&Math.abs(angle)<62&&Math.abs(angle)>16&&d*Math.abs(Math.sin(angle*Math.PI/180))>35)line=(angle<0?'Just ahead on our left. ':'Up ahead on our right. ')+line;
- return {key:s.key,i,title:s.name,line,grade:s.grade>=10?2:s.grade>=8?1:0,marker:true}
+ let dynamicPrefix='';
+ if(!s.center&&!s.highway&&!deferred.has(s.key)&&i!==0&&i!==32&&i!==30&&d>70&&d<280&&Math.abs(angle)<62&&Math.abs(angle)>16&&d*Math.abs(Math.sin(angle*Math.PI/180))>35){dynamicPrefix=angle<0?'Just ahead on our left. ':'Up ahead on our right. ';line=dynamicPrefix+line}
+ return {key:s.key,i,title:s.name,line,dynamicPrefix,grade:s.grade>=10?2:s.grade>=8?1:0,marker:true}
 }
 function show(p){
  if(!p)return;last=p;if(!P.mode&&p.i!=null&&!$('inspectBox').open)$('inspect').value=p.i;$('story').scrollTop=0;let site=D.sites[p.i];txt('kind',P.mode===1?'Fiction · '+currentWorld().name:P.mode===2?'Your story':p.lore?'Local legend • Folklore':(site?.center?'Regional story • ':'')+(fiction()?'Fiction • ':'')+(p.marker?'Mile Marker':'Ambient Discovery'));txt('title',p.title);txt('story',p.line);txt('raw',site?.raw||'No landmark source for this passage.');$('source').hidden=!!P.mode||!site&&!p.lore;$('source').href=p.url||site?.url||'#'
@@ -1962,8 +1969,8 @@ function timed(p){
  const s=D.sites[p.i],late=passing.has(s.key);
  if(s.center||P.mode)return {...p,automatic:true};let phrase=late?(s.type==='Gateway'?'We just passed the junction for '+s.name.split(' ·')[0]+'. ':'A moment ago we passed near '+s.name+'. '):s.type==='Gateway'?'Coming up, the junction for '+s.name.split(' ·')[0]+'. ':'';
  if(s.type==='Gateway'&&!late&&!editorial.has(s.key))phrase='';
- let line=p.line.replace(/^(Just ahead on our left|Up ahead on our right)\. /,'');
- return {...p,automatic:true,line:premiumMatch({...p,line})?line:phrase+line}
+ let line=canonicalStory(p);
+ return {...p,automatic:true,dynamicPrefix:'',line:premiumMatch({...p,line,dynamicPrefix:''})?line:phrase+line}
 }
 function startTrial(){
  if(on('blocked'))return txt('observed','Turn off Simulate interruption before running a trial.');
@@ -2253,15 +2260,19 @@ document.addEventListener('visibilitychange',()=>{
   else speechWatch(s,Math.min(120000,Math.max(20000,10000+(utterance?.text.length||0)*400/(utterance?.rate||1))),'speech completion timeout')
  },1200)
 });
+function canonicalStory(p){
+ return (p.dynamicPrefix==='Just ahead on our left. '||p.dynamicPrefix==='Up ahead on our right. ')&&p.line.startsWith(p.dynamicPrefix)?p.line.slice(p.dynamicPrefix.length):p.line
+}
 function premiumMatches(p){
  if((p.replayMode??P.mode)!==0||!p.marker||p.lore||$('voice').value!=='premium')return [];
- return premiumRecordings().filter(r=>r.id===p.key&&r.text===p.line)
+ const story=canonicalStory(p);
+ return premiumRecordings().filter(r=>r.id===p.key&&r.text===story)
 }
 function premiumMatch(p){return premiumMatches(p)[0]||null}
 function speak(p,after){
  const matches=premiumMatches(p);
  if(matches.length){if(speechSession||synth?.speaking||synth?.pending)synth?.cancel();playPremiumChoices(matches,after,()=>speakBrowser(p,after));return true}
- if($('voice').value==='premium'&&p.marker)note('No matching premium recording; using Browser Narrator.',true);
+ if($('voice').value==='premium'&&p.marker&&(p.replayMode??P.mode)===0)note('No matching recording for '+p.key+'; using Browser Narrator.',true);
  return speakBrowser(p,after)
 }
 function speakBrowser(p,after){
@@ -2366,10 +2377,21 @@ function mapText(text,x,y,size=14,maxWidth=210,street=false){
  ctx.fillStyle='#142a3d';ctx.fillText(text,x,y,maxWidth);ctx.restore()
 }
 const milesM=new Path2D('M9 25L14 12L20 20L27 12L31 23Q17 28 21 35');
-function brandPin(x,y,r,opacity=1){
+const markerPhotos={court:'2.webp',bluff:'3.webp',bridge:'4.webp','sta-fort':'30.webp','sta-school':'31.webp','sta-cemetery':'32.webp','sta-house':'33.webp','sta-ponce':'34.webp','sta-alcazar':'35.webp','sta-jail':'36.webp','sta-lions':'37.webp','sta-light':'38.webp','sta-gators':'39.webp'},photoCache=new Map();
+function markerPhoto(site){
+ if(P.mode!==0||site.custom||site.dev||!markerPhotos[site.key])return null;
+ const file=markerPhotos[site.key];let img=photoCache.get(file);
+ if(!img){img=new Image();photoCache.set(file,img);img.onload=()=>draw();img.onerror=()=>{img.failed=true};img.src='photos/'+file}
+ return img.complete&&img.naturalWidth&&!img.failed?img:null
+}
+function photoBubble(img,x,y,r){
+ if(!img)return false;ctx.save();ctx.beginPath();ctx.arc(x,y,r,0,2*Math.PI);ctx.clip();
+ const side=Math.min(img.naturalWidth,img.naturalHeight);ctx.drawImage(img,(img.naturalWidth-side)/2,(img.naturalHeight-side)/2,side,side,x-r,y-r,r*2,r*2);ctx.restore();return true
+}
+function brandPin(x,y,r,opacity=1,img=null){
  ctx.save();ctx.globalAlpha=opacity;ctx.translate(x,y);ctx.scale(r/20,r/20);ctx.beginPath();ctx.moveTo(0,0);ctx.bezierCurveTo(-10,-7,-20,-18,-20,-25);ctx.arc(0,-25,20,Math.PI,2*Math.PI);ctx.bezierCurveTo(20,-18,10,-7,0,0);ctx.closePath();
  ctx.fillStyle='#102a43';ctx.strokeStyle='#ff913b';ctx.lineWidth=2.5;ctx.fill();ctx.stroke();
- ctx.translate(-20,-46);ctx.strokeStyle='#ff913b';ctx.lineWidth=4;ctx.lineCap='round';ctx.lineJoin='round';ctx.stroke(milesM);ctx.restore()
+ if(!photoBubble(img,0,-25,17)){ctx.translate(-20,-46);ctx.strokeStyle='#ff913b';ctx.lineWidth=4;ctx.lineCap='round';ctx.lineJoin='round';ctx.stroke(milesM)}ctx.restore()
 }
 function bubbleLogo(x,y,r){
  ctx.save();ctx.translate(x,y);ctx.scale(r/18,r/18);ctx.translate(-20,-23);
@@ -2378,10 +2400,10 @@ function bubbleLogo(x,y,r){
 
 function draw(){if(!cv.clientWidth)return;
  let w=cv.clientWidth,h=cv.clientHeight,dpr=Math.min(devicePixelRatio,2);cv.width=w*dpr;cv.height=h*dpr;ctx.scale(cv.width/w,cv.height/h);
-  let [ox,oy]=world(placer?placer.c:browsePoint||loc),drive=!placer&&travelIndex()===2&&on('headingMode'),tilt=drive?.64:1;
+  let [ox,oy]=world(placer?placer.c:browsePoint||loc),heading=!placer&&on('headingMode'),drive=heading&&travelIndex()===2,tilt=drive?.64:1;
  if(angle===null)angle=bearing;
  
- let yaw=drive?angle*Math.PI/180:0,z=scrollScale*(corridor()&&lockedZoom===null?230:defaultZoom());
+ let yaw=heading?angle*Math.PI/180:0,z=scrollScale*(corridor()&&lockedZoom===null?230:defaultZoom());
  cyMap=h*(drive?.66:.56);camZ=z;
  let co=Math.cos(yaw),si=Math.sin(yaw),rotateXY=(x,y)=>[w/2+x*co+y*si,cyMap+(y*co-x*si)*tilt],pt=p=>{let [x,y]=world(p);return rotateXY((x-ox)*z,(y-oy)*z)};
 
@@ -2469,10 +2491,10 @@ function renderPins(pt,w,h,c,realm){
    ctx.beginPath();ctx.arc(member.x,member.y,member.focus?20+2*Math.sin(performance.now()/220):3,0,2*Math.PI);
    ctx.fillStyle=member.done?'#176456':c[4];ctx.fill();ctx.strokeStyle='#152134';ctx.lineWidth=1;ctx.stroke()
   }
-  if(!multi&&!done&&!focus&&!available){const opacity=.60+.40*Math.max(0,Math.min(1,2*proximity));brandPin(x,y,rad,opacity);g.r=rad*1.4;g.pinHeight=rad*2.3;continue}
+  if(!multi&&!done&&!focus&&!available){const opacity=.60+.40*Math.max(0,Math.min(1,2*proximity));brandPin(x,y,rad,opacity,markerPhoto(q.s));g.r=rad*1.4;g.pinHeight=rad*2.3;continue}
    ctx.beginPath();ctx.arc(x,y,rad,0,2*Math.PI);ctx.fillStyle=done?'#176456':'#102a43';if(available){ctx.shadowColor='#ffc568';ctx.shadowBlur=12}ctx.fill();ctx.shadowBlur=0;ctx.strokeStyle=done?'#68efbf':'#ff913b';ctx.lineWidth=focus?4:2;ctx.stroke();
   ctx.fillStyle=done?'#b9f4d6':'#ff9c4a';ctx.font='bold 16px system-ui';
- if(multi||done)ctx.fillText(multi?(done?'✓':'')+items.length:'✓',x,y+5);else bubbleLogo(x,y,rad);
+ if(multi||done)ctx.fillText(multi?(done?'✓':'')+items.length:'✓',x,y+5);else if(!photoBubble(markerPhoto(q.s),x,y,rad-3))bubbleLogo(x,y,rad);
    if(markerPop){const a=items.find(m=>m.s.key===markerPop.key),t=(performance.now()-markerPop.t)/450;if(a&&t<1){ctx.save();ctx.globalAlpha=Math.max(0,1-t);ctx.strokeStyle='#ff913b';ctx.lineWidth=2;ctx.beginPath();ctx.arc(a.x,a.y,12+t*25,0,Math.PI*2);ctx.stroke();for(let n=0;n<8;n++){const theta=n*Math.PI/4;ctx.beginPath();ctx.arc(a.x+Math.cos(theta)*(15+t*27),a.y+Math.sin(theta)*(15+t*27),2*(1-t)+.5,0,Math.PI*2);ctx.fillStyle='#ffae66';ctx.fill()}ctx.restore()}}if(!done&&!available&&!focus){ctx.fillStyle='#172b40';ctx.fillRect(x+6,y+6,10,8);ctx.strokeStyle='#172b40';ctx.lineWidth=2;ctx.beginPath();ctx.arc(x+11,y+6,3,Math.PI,2*Math.PI);ctx.stroke()}
   if(focus||items.some(a=>a.focus)){const q=items.find(a=>a.focus),{x,y}=q;ctx.font='bold 13px Segoe UI';ctx.lineWidth=4;ctx.strokeStyle='#102a43';let name=realm?alias(q.s.key):q.s.name,xx=Math.max(Math.min(112,w/2),Math.min(w-112,x)),yy=y<85?y+40:y-36;mapText(name,xx,yy,16,200)}
  }
@@ -2504,6 +2526,7 @@ function choosePin(i){
  begin(p);draw()
 }
 cv.onclick=e=>{
+ if(performance.now()<suppressMapClickUntil)return;
  if(placer)return;
  if(editingMap()){
  let q=hit.find(g=>Math.hypot(g.x-e.offsetX,g.y-e.offsetY)<=g.r+2);
@@ -2515,7 +2538,6 @@ cv.onclick=e=>{
  }
 
  let m=hit.find(o=>Math.hypot(o.x-e.offsetX,o.y-e.offsetY)<=o.r+2||(o.pinHeight&&Math.abs(o.x-e.offsetX)<o.r&&e.offsetY<=o.y&&e.offsetY>=o.y-o.pinHeight))||hit.find(o=>o.items.some(a=>Math.hypot(a.x-e.offsetX,a.y-e.offsetY)<=8));if(!m)return;
- if(browsePoint){const q=m.items[0];browseName=q.s.name;updateMapHeader(true,false);return}
  cv.animate([{opacity:.9},{opacity:1}],180);
  if(m.items.length===1)return choosePin(m.items[0].i);
  if(screen==='drive'){
@@ -2704,7 +2726,7 @@ function placeStart(o){
  txt('placeTitle',o.title);$('placeBar').hidden=false;$('placeHits').replaceChildren();cv.style.touchAction='none';
  placeSync(true);draw();$('placeBar').scrollIntoView({block:'nearest'})
 }
-function placeEnd(){if(!placer)return;placer=null;devGhost=null;$('placeBar').hidden=true;cv.style.touchAction='';draw()}
+function placeEnd(){if(!placer)return;placer=null;devGhost=null;$('placeBar').hidden=true;draw()}
 function placeMatches(q){
  q=q.trim().toLowerCase();if(!q)return [];
  const ll=parseLL(q),hits=ll?[['Coordinates '+fmtLL(ll),ll]]:[];
@@ -2721,14 +2743,33 @@ $('placeGo').onclick=()=>{const p=parseLL($('placeCoord').value);if(!p)return tx
 $('placeCoord').onkeydown=e=>{if(e.key==='Enter')$('placeGo').click()};
 $('placeOk').onclick=()=>{const p=placer.c.slice(),f=placer.ok;placeEnd();f?.(p)};
 $('placeCancel').onclick=()=>{const f=placer?.cancel;placeEnd();f?.()};
-{let drag=null;
- cv.addEventListener('pointerdown',e=>{if(!placer)return;drag={x:e.clientX,y:e.clientY,c:placer.c.slice()};cv.setPointerCapture(e.pointerId)});
- cv.addEventListener('pointermove',e=>{
-  if(!drag||!placer)return;const [wx,wy]=world(drag.c),nx=wx-(e.clientX-drag.x)/camZ,ny=wy-(e.clientY-drag.y)/camZ;
-  placer.c=[+(nx/16384*360-180).toFixed(6),+(Math.atan(Math.sinh(Math.PI*(1-2*ny/16384)))*180/Math.PI).toFixed(6)];placeSync();draw()
+let suppressMapClickUntil=0;
+{
+ const pointers=new Map();let moved=false,previous=null;
+ const measure=()=>{const p=[...pointers.values()];return p.length>1?{x:(p[0].x+p[1].x)/2,y:(p[0].y+p[1].y)/2,d:Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y)}:p[0]?{...p[0],d:0}:null};
+ const at=(x,y)=>{const r=cv.getBoundingClientRect();return unproject(x-r.left,y-r.top)};
+ const setCenter=(oldPoint,newPoint)=>{
+  const c=world(placer?placer.c:browsePoint||loc),a=world(oldPoint),b=world(newPoint),x=c[0]+a[0]-b[0],y=Math.max(0,Math.min(16384,c[1]+a[1]-b[1]));
+  const p=[x/16384*360-180,Math.atan(Math.sinh(Math.PI*(1-2*y/16384)))*180/Math.PI];
+  if(placer){placer.c=p;placeSync()}else{browsePoint=p;browseName='Map'}
+ };
+ cv.addEventListener('pointerdown',e=>{
+  if(e.pointerType==='mouse'&&e.button!==0)return;
+  pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});cv.setPointerCapture(e.pointerId);
+  if(pointers.size===1)moved=false;else{moved=true;suppressMapClickUntil=performance.now()+700}
+  previous=measure()
  });
- for(const t of ['pointerup','pointercancel'])cv.addEventListener(t,()=>drag=null);
- cv.addEventListener('wheel',e=>{if(!placer)return;e.preventDefault();lockedZoom=defaultZoom();scrollScale=Math.min(24,Math.max(.02,scrollScale*(e.deltaY<0?1.2:1/1.2)));draw()},{passive:false})
+ cv.addEventListener('pointermove',e=>{
+  if(!pointers.has(e.pointerId))return;const old=previous;pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});const next=measure();
+  if(!old||!next)return;
+  if(!moved&&Math.hypot(next.x-old.x,next.y-old.y)<5)return;
+  moved=true;suppressMapClickUntil=performance.now()+700;
+  const before=at(old.x,old.y);
+  if(old.d&&next.d){lockedZoom=defaultZoom();scrollScale=Math.min(placer?24:6,Math.max(placer?.02:.35,scrollScale*next.d/old.d));draw()}
+  setCenter(before,at(next.x,next.y));previous=next;draw()
+ });
+ for(const t of ['pointerup','pointercancel'])cv.addEventListener(t,e=>{if(!pointers.has(e.pointerId))return;pointers.delete(e.pointerId);if(moved)suppressMapClickUntil=performance.now()+700;previous=measure()});
+ cv.addEventListener('wheel',e=>{e.preventDefault();lockedZoom=defaultZoom();scrollScale=Math.min(placer?24:6,Math.max(placer?.02:.35,scrollScale*(e.deltaY<0?1.2:1/1.2)));draw()},{passive:false})
 }
 $('placePin').onclick=()=>placeStart({title:editing?'Move marker':'Place marker',p:editPoint||undefined,ok:p=>setPin(p)});
 
@@ -3042,6 +3083,16 @@ const paths={
  layers:'M2 8l10-5 10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5',
  turnMap:'M12 2L5 20l7-4 7 4Z',viewRoad:'M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20M12 7a5 5 0 1 0 0 10 5 5 0 1 0 0-10M12 12l8-8',
  centerMap:'M12 1v5m0 12v5M1 12h5m12 0h5M4 12a8 8 0 1 1 16 0 8 8 0 1 1-16 0M10 12a2 2 0 1 1 4 0 2 2 0 1 1-4 0'
+ ,explore:'M3 19l6-11 3 5 3-7 6 13H3z M7 15l2-3 2 3'
+ ,imagine:'M12 2l1.8 6.2L20 10l-6.2 1.8L12 18l-1.8-6.2L4 10l6.2-1.8L12 2z M19 16v5m-2.5-2.5h5'
+ ,create:'M4 20l4-.8L20 7l-3-3L4.8 16.2 4 20z M14.5 6.5l3 3'
+ ,walk:'M13 3a2 2 0 1 0 0 4 2 2 0 1 0 0-4 M11 9l-3 4 3 2-1 6 M11 9l3 3 3 1 M11 15l4 2 1 4'
+ ,cycle:'M6 17a4 4 0 1 0 0 .1 M18 17a4 4 0 1 0 0 .1 M6 17l4-7 4 7H6l3-5h7l2 5 M15 7h3 M10 10h-2'
+ ,drive:'M4 16l1-6 2-4h10l2 4 1 6v3h-2v-2H6v2H4z M5 11h14 M7 14h1 M16 14h1'
+ ,add:'M12 4v16 M4 12h16'
+ ,edit:'M4 20l4-.8L20 7l-3-3L4.8 16.2 4 20z'
+ ,book:'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14'
+ ,pin:'M12 22s-7-7-7-12a7 7 0 0 1 14 0c0 5-7 12-7 12z M12 7a3 3 0 1 0 0 6 3 3 0 1 0 0-6'
 };
 function glyph(k){return '<svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="'+paths[k]+'"/></svg>'}
 for(let k of ['mute','again','forward','layers','centerMap','turnMap','viewRoad'])$(k).innerHTML=glyph(k);
@@ -3060,7 +3111,7 @@ const validRoute=n=>Number.isInteger(n)&&n>=0&&n<D.routes.length;
 const routeLabel=i=>validRoute(i)?D.routes[i].city+' · '+D.routes[i].name:'Unknown route';
 function jbButton(parent,title,desc,icon,action,art=false){
  const b=document.createElement('button');b.type='button';if(art)b.dataset.art='1';
- const a=document.createElement('span');a.className='jbIcon';a.textContent=icon;a.setAttribute('aria-hidden','true');
+ const a=document.createElement('span');a.className='jbIcon';a.innerHTML=glyph(icon);a.setAttribute('aria-hidden','true');
  const text=document.createElement('span');text.className='jbText';const label=document.createElement('b');label.textContent=title;text.append(label);
  if(desc){const d=document.createElement('small');d.textContent=desc;text.append(d)}
  const arrow=document.createElement('span');arrow.className='jbArrow';arrow.textContent='›';arrow.setAttribute('aria-hidden','true');b.append(a,text,arrow);b.onclick=action;parent.append(b);return b
@@ -3123,25 +3174,25 @@ function renderBuilder(){
  };
  if(builderStep==='world'){
   head('Which world shall we visit?','Choose a saved world or create your own.');
-  for(const w of [forgeDefaults,...P.forgeWorlds]){jbButton(choices,w.name,w.id==='glasswater'?'Classic fantasy world':forgeSettings[w.setting].label+' · '+w.tone,'✧',()=>{selectForge(w.id);jbGo('travel')},w.id==='glasswater');if(w.id!=='glasswater')jbButton(choices,'Edit '+w.name,'Edit names and terminology while stationary.','✎',()=>openForge(w))}
-  jbButton(choices,'Create your own world','Shape a realm with five quick choices.','＋',()=>openForge());
+  for(const w of [forgeDefaults,...P.forgeWorlds]){jbButton(choices,w.name,w.id==='glasswater'?'Classic fantasy world':forgeSettings[w.setting].label+' · '+w.tone,'imagine',()=>{selectForge(w.id);jbGo('travel')},w.id==='glasswater');if(w.id!=='glasswater')jbButton(choices,'Edit '+w.name,'Edit names and terminology while stationary.','edit',()=>openForge(w))}
+  jbButton(choices,'Create your own world','Shape a realm with five quick choices.','add',()=>openForge());
   quick();return
  }
  if(builderStep==='journey'){
   head('Every journey has a story.','Create, continue, or edit a personal journey.');
-  jbButton(choices,'Create a journey','Begin with an empty collection of Mile Markers.','＋',()=>chooseBuilderBook(''),true);
-  jbButton(choices,'My journeys','Choose a saved journey to travel.','▤',()=>jbGo('books'));
-  jbButton(choices,'Edit Mile Markers','Place, move, or edit markers on the map.','⌖',()=>jbGo('editBooks'));quick();return
+  jbButton(choices,'Create a journey','Begin with an empty collection of Mile Markers.','add',()=>chooseBuilderBook(''),true);
+  jbButton(choices,'My journeys','Choose a saved journey to travel.','book',()=>jbGo('books'));
+  jbButton(choices,'Edit Mile Markers','Place, move, or edit markers on the map.','pin',()=>jbGo('editBooks'));quick();return
  }
  if(builderStep==='books'||builderStep==='editBooks'){
   const edit=builderStep==='editBooks';head(edit?'Choose a journey to edit':'Choose a saved journey');
-  for(const b of P.books)jbButton(choices,b.name,b.pins.length+' Mile Markers · '+routeLabel(b.route),'▤',()=>chooseBuilderBook(b.id,edit));
-  if(!P.books.length)jbButton(choices,'Create a journey','No saved journeys yet.','＋',()=>chooseBuilderBook('',edit));
+  for(const b of P.books)jbButton(choices,b.name,b.pins.length+' Mile Markers · '+routeLabel(b.route),'book',()=>chooseBuilderBook(b.id,edit));
+  if(!P.books.length)jbButton(choices,'Create a journey','No saved journeys yet.','add',()=>chooseBuilderBook('',edit));
   return
  }
  if(builderStep==='travel'){
   head(P.mode===0?'How are we exploring today?':'Choose your way.',P.mode===1?currentWorld().name:P.mode===2?draft?.name||'A new journey':'');
-  for(const [n,title,desc,icon] of [[3,'Driving','Discover the open road.','🚘'],[1,'Walking','Explore at your own pace.','🚶'],[2,'Cycling','Discover what lies around the bend.','🚲']])jbButton(choices,title,desc,icon,()=>{mode(n);jbGo('route')});
+  for(const [n,title,desc,icon] of [[3,'Driving','Discover the open road.','drive'],[1,'Walking','Explore at your own pace.','walk'],[2,'Cycling','Discover what lies around the bend.','cycle']])jbButton(choices,title,desc,icon,()=>{mode(n);jbGo('route')});
   if(P.mode===0)quick();return
  }
  if(builderStep==='route'){
@@ -3320,7 +3371,7 @@ function showApproach(q){
  waitFor(q.s.name+' · '+approachText(q));
 }
 function replaySnapshot(p){
- return {key:p.key,title:p.title,line:p.line,marker:true,edition:p.edition||'original',mode:P.mode,worldId:P.mode===1?currentWorld().id:null,bookId:P.mode===2?P.bookId:null,label:P.mode===1?currentWorld().name:P.mode===2?book()?.name||'Create':'Explore',i:p.i};
+ return {key:p.key,title:p.title,line:p.line,dynamicPrefix:p.dynamicPrefix||'',marker:true,edition:p.edition||'original',mode:P.mode,worldId:P.mode===1?currentWorld().id:null,bookId:P.mode===2?P.bookId:null,label:P.mode===1?currentWorld().name:P.mode===2?book()?.name||'Create':'Explore',i:p.i};
 }
 function replayFor(id,i){
  const saved=P.replayArchive[id],scope=id.slice(0,id.lastIndexOf('|')),key=id.slice(id.lastIndexOf('|')+1);
