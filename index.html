@@ -500,6 +500,125 @@ body[data-page=profile] #person h1,body[data-page=profile] #person h2{color:var(
 #simTestTools button:disabled{opacity:.5;cursor:default}
 #simTestFeedback{position:absolute;bottom:calc(var(--player) + 127px);left:10px;z-index:5;max-width:calc(100% - 112px);background:#102a43ed;color:#fff5e6;padding:6px 10px;border-radius:8px;font:12px system-ui;box-shadow:0 2px 6px #0003;pointer-events:none}
 @media(max-width:350px){#simTestTools button{font-size:11px;padding:5px 6px}#simTestTools{gap:3px}}
+</style><style id="atlas-theme-v2">
+/* Atlas visual system: one navy canvas, parchment reading surfaces, orange actions.
+   This overrides presentation only; no simulation or audio logic is changed. */
+:root{
+ --atlas-night:#102a43;--atlas-raised:#19384f;--atlas-ink:#132a40;
+ --atlas-paper:#fbf1df;--atlas-card:#fffaf0;--atlas-text:#fff5e4;
+ --atlas-muted:#d6e0e7;--atlas-line:#ffffff24;--atlas-orange:#ff8533;
+ --atlas-contours:repeating-radial-gradient(ellipse at 12% 30%,transparent 0 25px,#ffffff08 26px 27px,transparent 28px 48px);
+}
+/* The artwork is a framed, fading hero rather than a pale page-wide wallpaper. */
+#launch,#book,#person{
+ background:var(--atlas-contours),var(--atlas-night);
+ color:var(--atlas-text);
+ min-height:calc(100dvh - 74px);
+}
+#launch{padding:0 14px 22px}
+#builderHead{
+ background:var(--atlas-night);color:var(--atlas-text);border-bottom:1px solid var(--atlas-line);
+ margin:0 -14px 10px;padding:9px 14px;min-height:62px;
+}
+#builderHead h1{color:var(--atlas-text);font:700 27px/1.1 Georgia;letter-spacing:-.025em}
+#launch #builderHead button{
+ background:var(--atlas-raised);color:var(--atlas-text);
+ border:1px solid var(--atlas-line);border-radius:12px;min-height:44px;
+}
+#launch #builderArt{
+ display:block;height:clamp(94px,17dvh,150px);
+ background:linear-gradient(180deg,#102a4310 0%,#102a4335 54%,#102a43 100%),var(--builderArt) center 48%/cover no-repeat!important;
+ background-size:100% 100%,cover!important;background-position:center!important;
+ border-radius:14px 14px 6px 6px;box-shadow:none;border:0;
+}
+#builderProgress{background:transparent;padding:0;margin:7px 0 14px;gap:6px}
+#builderProgress span{height:5px;background:#ffffff28}
+#builderProgress span.on{background:var(--atlas-orange)}
+#builderPrompt{color:var(--atlas-text);background:none;box-shadow:none;margin:0 2px 8px;padding:0 6px;font:700 clamp(25px,4.1dvh,33px)/1.12 Georgia}
+#builderHint:not([hidden]){background:none;color:var(--atlas-muted);padding:0 9px;margin:0 0 13px;font:14px/1.4 system-ui}
+#launch #builderChoices button{
+ background:var(--atlas-card);color:var(--atlas-ink);
+ border:1px solid #e3cfab;box-shadow:0 3px 9px #0003;border-radius:13px;min-height:72px;
+}
+#launch #builderChoices button .jbIcon{
+ background:color-mix(in srgb,var(--builderTint) 10%,#f7eee0);
+ color:var(--builderTint);border:1px solid #102a4312;
+}
+#launch #builderChoices button[data-art] .jbIcon{background-image:none}
+#launch #builderChoices button b{color:var(--builderTint)}
+#launch #builderChoices button small{color:#40535e}
+#launch #builderChoices button .jbArrow{color:var(--builderTint)}
+#launch #builderChoices button:focus-visible{outline:2px solid var(--atlas-orange);outline-offset:2px}
+#launch #builderRoute,#launch #builderReady:not(:empty),#launch #builderEditor{
+ background:var(--atlas-paper);color:var(--atlas-ink);
+ border:1px solid #e3cfab;border-radius:13px;padding:12px;
+}
+#launch :is(#builderRoute,#builderReady,#builderEditor) :is(label,h1,h2,h3,p,summary,small){color:var(--atlas-ink)}
+#launch #builderActions button:not(.gold){background:var(--atlas-raised);color:var(--atlas-text);border:1px solid var(--atlas-line);min-height:44px}
+#launch #builderActions .gold,#launch #builderReady .gold,
+#launch #builderEditor .gold,#book .gold,#person .gold,
+#journeyPrefs .gold,#savedPlaceDialog .gold,#settings .gold,#mix .gold{
+ background:var(--atlas-orange);color:var(--atlas-ink);border:0;min-height:48px;
+ font:700 16px/1.2 system-ui;border-radius:12px;
+}
+#book h1,#person h1,#person h2{color:var(--atlas-text);text-shadow:none;font-weight:700}
+#book #journalSummary{background:var(--atlas-raised);color:var(--atlas-text);border:1px solid var(--atlas-line)}
+#book>details{background:var(--atlas-raised);color:var(--atlas-text);border:1px solid var(--atlas-line);border-radius:13px;padding:12px}
+#book>details>summary{color:var(--atlas-text);font-weight:650}
+#book>details>.muted,#book #savedPlaceCount{color:var(--atlas-muted)}
+#book .savedRow,#book #journalJourneys button,#person button{
+ background:var(--atlas-card);color:var(--atlas-ink);border:1px solid #ddcaaa;border-radius:11px;min-height:44px;
+}
+#book .savedRow small,#book .journeyRow small{color:#40535e}
+#book .journeyRow{background:var(--atlas-paper);color:var(--atlas-ink);border-color:#e3cfab}
+#book .journeyRow summary{color:var(--atlas-ink)}
+#book #journalReplayStatus{background:var(--atlas-paper);color:var(--atlas-ink)}
+#book #journalReplayStatus button{background:var(--atlas-raised);color:var(--atlas-text)}
+#person #totals{color:var(--atlas-muted)}
+/* Imagine's Forge uses the same navy shell, with purple accents on parchment choice cards. */
+#forgeDialog,#forgeDialog[data-step="context"]{
+ background:var(--atlas-contours),var(--atlas-night);
+ color:var(--atlas-text);
+}
+#forgeDialog #forgeDialogHead{background:var(--atlas-night);color:var(--atlas-text);border-bottom:1px solid var(--atlas-line)}
+#forgeDialog #forgeForm{color:var(--atlas-text)}
+#forgeDialog #forgeStepLabel{color:var(--atlas-muted)}
+#forgeDialog #forgePrompt{background:none;color:var(--atlas-text);padding:4px 6px}
+#forgeDialog #forgeStepper{accent-color:var(--atlas-orange)}
+#forgeDialog #forgeStepper::-webkit-progress-bar{background:#ffffff28}
+#forgeDialog #forgeStepper::-webkit-progress-value{background:var(--atlas-orange)}
+#forgeDialog #forgeChoices button{background:var(--atlas-card);color:var(--miles-purple);border:1px solid #e3cfab}
+#forgeDialog #forgeChoices button small{color:#594c5f}
+#forgeDialog #forgeChoices button[aria-pressed=true]{border:2px solid var(--atlas-orange)}
+#forgeDialog #forgeContextHint{background:transparent;color:var(--atlas-muted)}
+#forgeDialog #forgeContextFields,#forgeDialog #forgeContextPlurals,#forgeDialog #forgeFinish{
+ background:var(--atlas-paper);color:var(--atlas-ink);border:1px solid #e3cfab;border-radius:12px;padding:10px;
+}
+#forgeDialog #forgeFinish label,#forgeDialog #forgeFinish small,#forgeDialog #forgePreviewText{color:var(--atlas-ink)}
+#forgeDialog #forgeForm>small{color:var(--atlas-muted)}
+#forgeDialog #forgeNext,#forgeDialog #forgeSave,#forgeDialog #forgeContinueContext{
+ background:var(--atlas-orange);color:var(--atlas-ink);border:0;font:700 16px system-ui;
+}
+#forgeDialog #forgeSkipContext{color:var(--atlas-ink)}
+/* The preferences and place editor retain light fields within the shared dark shell. */
+#journeyPrefs,#savedPlaceDialog{
+ background:var(--atlas-contours),var(--atlas-night);color:var(--atlas-text);border:1px solid var(--atlas-line)
+}
+#journeyPrefs h2,#savedPlaceDialog h2,#journeyPrefs label,#savedPlaceDialog label{color:var(--atlas-text)}
+#journeyPrefs small,#savedPlaceDialog small{color:var(--atlas-muted)}
+#journeyPrefs details,#savedPlaceDialog details{background:var(--atlas-paper);color:var(--atlas-ink);border-color:#e3cfab}
+#journeyPrefs details :is(label,summary,small),#savedPlaceDialog details :is(label,summary,small){color:var(--atlas-ink)}
+#settings a{color:#ffd49a}
+body:is([data-page=home],[data-page=setup],[data-page=journal],[data-page=profile]) #navBar{
+ background:var(--atlas-night);border-top:1px solid var(--atlas-line);
+}
+body:is([data-page=home],[data-page=setup],[data-page=journal],[data-page=profile]) #navBar button.sel{color:var(--atlas-orange)}
+@media(max-height:680px){
+ #launch #builderArt{height:clamp(62px,13dvh,96px)}
+ #builderPrompt{font-size:25px}
+ #builderHead{min-height:54px;padding-top:5px;padding-bottom:5px}
+ #builderProgress{margin-bottom:10px}
+}
 </style><header>><svg width="36" height="45" viewBox="0 0 40 50"><path d="M20 47C-16 15 7 2 20 2S56 15 20 47Z" fill="none" stroke="white" stroke-width="2"/><path d="M9 25L14 12L20 20L27 12L31 23Q17 28 21 35" fill="none" stroke="#ff8533" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg><strong>Miles</strong><span>Every road becomes a story.</span><i class="sp"></i><b id="rank"></b><button class="primary" id="profile" aria-label="Settings">⚙</button></header>
 <div id="hub">
 <div id="homeHeader"><div id="homeBrand" aria-label="Miles"><svg width="42" height="48" viewBox="0 0 40 50" aria-hidden="true"><path d="M20 47C-16 15 7 2 20 2S56 15 20 47Z" fill="#102a43" stroke="white" stroke-width="2"/><path d="M9 25L14 12L20 20L27 12L31 23Q17 28 21 35" fill="none" stroke="#ff8533" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg><span aria-hidden="true">iles</span></div><button id="gear" aria-label="Journey settings" title="Journey settings">⚙</button></div>
@@ -593,7 +712,7 @@ body[data-page=profile] #person h1,body[data-page=profile] #person h2{color:var(
 <button id="savedPlaceDelete">Delete saved place</button></dialog>
 <div id="person" class="sheet" hidden><h1>Traveler profile</h1><button class="audioLink">Journey audio</button> <button class="labLink">Simulator settings</button><h2 id="medal"></h2><p id="totals"></p></div>
 <div id="navBar"><button data-screen="home">⌂ Home</button><button data-screen="journal">▤ Journal</button><button data-screen="profile">♙ Profile</button></div>
-<dialog id="settings"><button class="closePane" aria-label="Close settings">←</button><h2>Settings</h2><label class="preference">Discovery Preferences<select class="rule"><option value="fresh">Fresh Perspective</option><option value="all">All Discoveries</option><option value="new">New Discoveries Only</option></select></label><small id="savedName"></small><button class="resumeSaved">Resume Journey</button><button class="audioLink">Journey audio</button><button class="labLink">Simulator settings & diagnostics</button><small>Choose a route, test narration, or inspect sources.</small><small>Simulator build: atlas-2026-01 · <a href="photos/credits.tsv" target="_blank" rel="noopener">Marker photo credits</a></small></dialog>
+<dialog id="settings"><button class="closePane" aria-label="Close settings">←</button><h2>Settings</h2><label class="preference">Discovery Preferences<select class="rule"><option value="fresh">Fresh Perspective</option><option value="all">All Discoveries</option><option value="new">New Discoveries Only</option></select></label><small id="savedName"></small><button class="resumeSaved">Resume Journey</button><button class="audioLink">Journey audio</button><button class="labLink">Simulator settings & diagnostics</button><small>Choose a route, test narration, or inspect sources.</small><small>Simulator build: atlas-2026-02 · <a href="photos/credits.tsv" target="_blank" rel="noopener">Marker photo credits</a></small></dialog>
 <dialog id="mix">
 <div class="barTitle"><button class="closePane" aria-label="Back">←</button>Journey audio</div>
 <h2>Listening mode</h2>
