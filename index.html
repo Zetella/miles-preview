@@ -457,12 +457,13 @@ body:is([data-page=setup],[data-page=journal],[data-page=profile]) .sheet .gold{
 #hub #cards{position:relative;display:grid;grid-template-columns:1fr;gap:0;margin:0}
 #hub #cards .card{position:relative;display:block;width:100%;min-height:126px;padding:12px 0;border:0;border-radius:12px;background:transparent!important;box-shadow:none;color:var(--miles-ivory);overflow:visible}
 #hub #cards .card:before,#hub #cards .card:after{display:none}
-#hub #cards .card .destinationIcon{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:grid;place-items:center;width:58px;height:58px;border:3px solid var(--miles-orange);border-radius:50%;background:var(--cardTint);font:27px/1 Georgia;color:var(--miles-ivory);box-shadow:0 3px 12px #0006;transition:transform .18s,box-shadow .18s}
-#hub #cards .card:active .destinationIcon{transform:translate(-50%,-50%) scale(1.09);box-shadow:0 0 18px #ff853399}
-#hub #cards .card .destinationText{display:block;width:36%;position:relative;top:auto;bottom:auto;right:auto;transform:none;filter:none}
-#hub #cards .card:nth-child(odd) .destinationText{margin-left:60%;text-align:left}
-#hub #cards .card:nth-child(even) .destinationText{margin-left:1%;text-align:right}
-#hub #cards .card b{font:700 23px/1.1 Georgia;color:var(--miles-ivory);margin:0 0 5px}
+#hub #cards .card .destinationLayout{position:static;inset:auto;transform:none;filter:none;display:grid;grid-template-columns:minmax(0,1fr) clamp(50px,15vw,58px) minmax(0,1fr);column-gap:10px;align-items:center;width:100%;min-height:102px;font:inherit;white-space:normal}
+#hub #cards .card .destinationIcon{position:static;inset:auto;transform:none;filter:none;grid-column:2;grid-row:1;justify-self:center;display:grid;place-items:center;width:100%;aspect-ratio:1;height:auto;border:3px solid var(--miles-orange);border-radius:50%;background:var(--cardTint);font:27px/1 Georgia;color:var(--miles-ivory);box-shadow:0 3px 12px #0006;transition:transform .18s,box-shadow .18s}
+#hub #cards .card:active .destinationIcon{transform:scale(1.05);box-shadow:0 0 18px #ff853399}
+#hub #cards .card .destinationText{display:block;width:100%;min-width:0;position:static;inset:auto;transform:none;filter:none;grid-row:1;font:inherit;white-space:normal;overflow-wrap:anywhere}
+#hub #cards .card:nth-child(odd) .destinationText{grid-column:3;margin:0;text-align:left}
+#hub #cards .card:nth-child(even) .destinationText{grid-column:1;margin:0;text-align:right}
+#hub #cards .card b{display:block;font:700 23px/1.1 Georgia;color:var(--miles-ivory);margin:0 0 5px;white-space:normal}
 #hub #cards .card small{display:block;max-width:none;color:#e5e3dd;font:13px/1.35 system-ui;text-shadow:none}
 #hub #cards .card:focus-visible{outline:2px solid var(--miles-orange);outline-offset:-2px}
 #hub #resumeTrip{position:relative;z-index:1;background:var(--miles-orange);color:var(--miles-navy);padding:11px 22px;margin:12px auto 0}
@@ -481,7 +482,7 @@ body[data-page=profile] #person h1,body[data-page=profile] #person h2{color:var(
 #launch #builderChoices button{border-color:#d1b995;box-shadow:0 3px 9px #102a4320}
 #builderProgress span.on{background:var(--builderTint)}
 #map{touch-action:none}
-@media(max-width:350px){#hub #cards .card b{font-size:20px}#hub #cards .card small{font-size:12px}#hub #cards .card .destinationIcon{width:50px;height:50px}}
+@media(max-width:350px){#hub #cards .card b{font-size:20px}#hub #cards .card small{font-size:12px}#hub #cards .card .destinationLayout{column-gap:8px}}
 @media(prefers-reduced-motion:no-preference){#builderChoices>button,#forgeChoices>button{animation:milesPageIn .18s ease-out}@keyframes milesPageIn{from{opacity:0;transform:translateX(6px)}to{opacity:1;transform:none}}}
 @media(prefers-reduced-motion:reduce){#hub #cards .card .destinationIcon{transition:none}}
 
@@ -1326,7 +1327,7 @@ function note(t,force=false){if(!force&&t===events[0]?.slice(8))return;events.un
 function waitFor(t){if(lastWhy!==t){txt('diag',t);note(t);lastWhy=t}}
 function alias(k){let n=0;for(let c of k)n=(n*31+c.charCodeAt(0))|0;return T()[7]+D.places[n&31]+' '+(D.features[k]||T()[8])}
 function cards(){
- $('cards').innerHTML=D.themes.slice(0,3).map((a,i)=>'<button class="card"><span class="destinationIcon" aria-hidden="true">'+glyph(['explore','imagine','create'][i])+'</span><span class="destinationText"><b>'+a[0]+'</b><small>'+['Discover the stories behind the places you pass.','See the world through your imagination.','Leave your own stories along the way.'][i]+'</small></span></button>').join('');
+ $('cards').innerHTML=D.themes.slice(0,3).map((a,i)=>'<button class="card"><span class="destinationLayout"><span class="destinationIcon" aria-hidden="true">'+glyph(['explore','imagine','create'][i])+'</span><span class="destinationText"><b>'+a[0]+'</b><small>'+['Discover the stories behind the places you pass.','See the world through your imagination.','Leave your own stories along the way.'][i]+'</small></span></span></button>').join('');
  [...$('cards').children].forEach((b,i)=>b.onclick=()=>setup(i));
  $('normal').hidden=true;desk();document.body.dataset.night=P.mode
 }
