@@ -138,25 +138,39 @@ def opening_parts(text):
     return text[:match.start()], text[match.start():]
 
 
+def approved_with_framing(draft):
+    return (draft["experience"] == "imagine"
+            and draft["validation"]["status"] in ("auto_passed", "human_approved")
+            and bool(editorial.IMAGINE_FRAMING.search(draft["text"])))
+
+
 def recovery_candidate(row, draft, opening=None):
     narration_id = draft["id"]
     original = draft["text"]
-    if draft["experience"] != "imagine" or not is_flagged(draft):
-        raise ValueError("Recovery requires a flagged, unpublished Imagine draft.")
+    approved = approved_with_framing(draft)
+    if draft["experience"] != "imagine" or not (is_flagged(draft) or approved):
+        raise ValueError("Recovery requires a flagged Imagine draft or an approved Imagine story with fictional framing.")
     if text_sha256(original) != draft["textSha256"]:
         raise ValueError("The saved narration text does not match its checksum.")
     if row.get("consistencyContradictions"):
         raise ValueError("Resolve the saved lore contradictions before approving this draft.")
-    if narration_id == APPROVED_IMAGINE and opening is None:
+    if narration_id == APPROVED_IMAGINE and opening is None and not approved:
         revised = original
-    elif narration_id in OPENING_ONLY:
-        old_opening, body = opening_parts(original)
-        new_opening = opening.strip() if opening else editorial.trim_imagine_opening(old_opening)
-        if new_opening == old_opening:
-            raise ValueError("Supply a replacement first sentence with --opening.")
-        if "\n" in new_opening or editorial.incomplete_sentence(new_opening):
-            raise ValueError("Provide a complete opening sentence on one line.")
-        revised = new_opening + body
+    elif narration_id in OPENING_ONLY or approved:
+        if opening is None:
+            revised = editorial.trim_imagine_opening(original)
+            if revised == original:
+                raise ValueError("No safe automatic edit. If the framing is confined to the first sentence, supply --opening.")
+        else:
+            old_opening, body = opening_parts(original)
+            new_opening = opening.strip()
+            if new_opening == old_opening:
+                raise ValueError("The replacement opening matches the original.")
+            if approved and not editorial.IMAGINE_FRAMING.search(old_opening):
+                raise ValueError("The framing is outside the opening. Preserve the existing approved story for manual review.")
+            if "\n" in new_opening or editorial.incomplete_sentence(new_opening):
+                raise ValueError("Provide a complete opening sentence on one line.")
+            revised = new_opening + body
     else:
         raise ValueError("This narration is not eligible for Imagine recovery.")
     quality = editorial.check_draft({**draft, "text": revised}, review_request(row, draft), "imagine")
@@ -172,7 +186,7 @@ def approval_path(folder, narration_id):
 def apply_recovery(report, folder):
     """Overlay reviewed decisions on the in-memory report used by the builder."""
     for row, draft in drafts(report):
-        if not is_flagged(draft):
+        if not (is_flagged(draft) or approved_with_framing(draft)):
             continue
         path = approval_path(folder, draft["id"])
         if not path.is_file():
@@ -181,6 +195,8 @@ def apply_recovery(report, folder):
         if saved["narrationId"] != draft["id"] or saved["originalTextSha256"] != draft["textSha256"]:
             raise ValueError("Recovery approval no longer matches the source draft.")
         revised = recovery_candidate(row, draft, saved["opening"])
+        if saved.get("correctedTextSha256", text_sha256(revised)) != text_sha256(revised):
+            raise ValueError("Recovery text no longer matches the approved correction.")
         draft.update(text=revised, textSha256=text_sha256(revised))
         draft["validation"] = {**draft["validation"], "status": "human_approved",
                                "notes": "Approved through corridor editorial recovery."}
@@ -190,14 +206,15 @@ def apply_recovery(report, folder):
 def recovery_preview(report, folder, config, narration_id=None, opening=None):
     actions = []
     for row, draft in drafts(report):
-        if not is_flagged(draft) or (narration_id and narration_id != draft["id"]):
+        approved = approved_with_framing(draft)
+        if not (is_flagged(draft) or approved) or (narration_id and narration_id != draft["id"]):
             continue
         item = {"narrationId": draft["id"], "placeName": row["placeName"], "textEstimateUsd": 0}
         actions.append(item)
         if draft["id"] == FACTUAL_HOLD:
             item.update(action="hold_for_factual_verification")
             continue
-        if draft["id"] not in OPENING_ONLY and draft["id"] != APPROVED_IMAGINE:
+        if not approved and draft["id"] not in OPENING_ONLY and draft["id"] != APPROVED_IMAGINE:
             item.update(action="manual_review")
             continue
         path = approval_path(folder, draft["id"])
@@ -205,20 +222,29 @@ def recovery_preview(report, folder, config, narration_id=None, opening=None):
         if saved and saved["originalTextSha256"] != draft["textSha256"]:
             raise ValueError("Recovery approval no longer matches the source draft.")
         chosen_opening = opening if opening is not None else saved["opening"] if saved else None
-        item.update(action="approve_unchanged" if draft["id"] == APPROVED_IMAGINE else "revise_opening_only",
+        item.update(action="approve_unchanged" if draft["id"] == APPROVED_IMAGINE and not approved else "revise_opening_only",
                     approvalRecorded=bool(saved))
-        try:
-            if draft["id"] in OPENING_ONLY:
+        if draft["id"] in OPENING_ONLY or approved:
+            try:
                 item["originalOpening"] = opening_parts(draft["text"])[0]
+            except ValueError:
+                item["originalOpening"] = draft["text"]
+        try:
             text = recovery_candidate(row, draft, chosen_opening)
         except ValueError as exc:
             item["blocker"] = str(exc)
             continue
-        if draft["id"] in OPENING_ONLY:
-            item["proposedOpening"] = opening_parts(text)[0]
+        changed = text != draft["text"]
+        item["textChanged"] = changed
+        item["audioCacheKeyChanges"] = changed
+        if changed:
+            try:
+                item["proposedOpening"] = opening_parts(text)[0]
+            except ValueError:
+                item["proposedOpening"] = text
         item["audioEstimateUsdIfCacheMiss"] = estimate_micro_usd(config["pricing"], GEMINI_PROFILE, text) / MICRO
     if narration_id and not actions:
-        raise ValueError("No matching flagged narration.")
+        raise ValueError("No matching narration eligible for recovery.")
     return {"mode": "free-recovery-preview", "actions": actions,
             "audioEstimateUsdIfAllProposedRecordingsMissing": round(sum(
                 item.get("audioEstimateUsdIfCacheMiss", 0) for item in actions
@@ -229,14 +255,19 @@ def approve_recovery(report, folder, narration_id, opening):
     for row, draft in drafts(report):
         if draft["id"] != narration_id:
             continue
-        recovery_candidate(row, draft, opening)
+        corrected = recovery_candidate(row, draft, opening)
         path = approval_path(folder, narration_id)
         path.parent.mkdir(parents=True, exist_ok=True)
-        decision = {"narrationId": narration_id, "originalTextSha256": draft["textSha256"], "opening": opening}
+        decision = {"narrationId": narration_id, "originalTextSha256": draft["textSha256"], "opening": opening,
+                    "correctedTextSha256": text_sha256(corrected)}
         with path.with_suffix(".lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             if path.exists():
-                if json.loads(path.read_text(encoding="utf-8")) != decision:
+                existing = json.loads(path.read_text(encoding="utf-8"))
+                expected = decision if "correctedTextSha256" in existing else {
+                    key: value for key, value in decision.items() if key != "correctedTextSha256"
+                }
+                if existing != expected:
                     raise ValueError("A different recovery decision is already recorded for this draft.")
             else:
                 atomic_write(path, json.dumps(decision, indent=2).encode("utf-8"))

@@ -249,6 +249,60 @@ class EditorialTests(unittest.TestCase):
         self.assertTrue(all(draft["validation"]["status"] == "human_approved" for draft in records))
         self.assertEqual(records[0]["textSha256"], text_sha256(scene))
 
+    def test_immersion_phrases_are_detected_and_only_detachable_openings_are_removed(self):
+        body = "The ferryman knows every bend in the river. The bakers send him a pear tart every autumn."
+        request = {"variant": "short"}
+        for prefix in ("In this imagined world", "In our story", "In this fantasy setting",
+                       "In this fictional version", "Here we reimagine", "Imagine a place"):
+            with self.subTest(prefix=prefix):
+                wrapped = prefix + ", " + body
+                self.assertIn("formulaic_opening", editorial.check_draft({"text": wrapped}, request, "imagine")["issues"])
+                if prefix in ("Here we reimagine", "Imagine a place"):
+                    self.assertEqual(editorial.trim_imagine_opening(wrapped), wrapped)
+                else:
+                    self.assertEqual(editorial.trim_imagine_opening(wrapped), body)
+                self.assertIn("immersion_breaking_framing", editorial.check_draft(
+                    {"text": body + " " + wrapped}, request, "imagine")["issues"])
+
+    def test_approved_imagine_immersion_overlay_only_changes_targeted_audio_key(self):
+        from miles_content.playable_pilot import logical_id
+        from miles_content.schema import text_sha256
+
+        scene = ("The ferryman delivered a letter before supper. "
+                 "The baker read it aloud, and by midnight everyone knew about the missing pear tree.")
+        wrapped = "In this fantasy setting, " + scene
+        def row(narration_id, text, mode):
+            return {"placeId": PLACE["id"], "placeName": PLACE["name"], "location": PLACE["location"],
+                    "fictionalInterpretation": {"historyAndLore": "The village keeps a pear orchard."},
+                    "narrationRecord": {"id": narration_id, "experience": mode, "text": text,
+                        "textSha256": text_sha256(text), "variant": {"depth": "short", "perspective": "traveler"},
+                        "validation": {"status": "auto_passed"}, "publication": {"status": "draft"}}}
+
+        target = row("prior-imagine", wrapped, "imagine")
+        clean = row("clean-imagine", scene, "imagine")
+        explore = row("explore", wrapped, "explore")
+        explore["narrationRecords"] = [explore.pop("narrationRecord")]
+        report = {"live": {"explore": [explore], "imagine": {"results": [target, clean]}}}
+        snapshot = copy.deepcopy(report)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch("urllib.request.urlopen") as network:
+            folder = Path(tmp)
+            preview = corridor_editorial.recovery_preview(report, folder, load_config())
+            self.assertEqual([item["narrationId"] for item in preview["actions"]], ["prior-imagine"])
+            self.assertTrue(preview["actions"][0]["audioCacheKeyChanges"])
+            self.assertEqual(list(folder.iterdir()), [])
+            corridor_editorial.approve_recovery(report, folder, "prior-imagine", None)
+            updated = corridor_editorial.apply_recovery(copy.deepcopy(report), folder)
+            network.assert_not_called()
+        recovered, untouched = updated["live"]["imagine"]["results"]
+        self.assertEqual(report, snapshot)
+        self.assertEqual(recovered["location"], target["location"])
+        self.assertEqual(recovered["placeId"], target["placeId"])
+        self.assertEqual(recovered["fictionalInterpretation"], target["fictionalInterpretation"])
+        self.assertEqual(recovered["narrationRecord"]["text"], scene)
+        self.assertNotEqual(logical_id(recovered["narrationRecord"]), logical_id(target["narrationRecord"]))
+        self.assertEqual(untouched, clean)
+        self.assertEqual(updated["live"]["explore"], [explore])
+
     def test_cordele_recovery_preview_holds_factual_draft(self):
         draft = {"id": corridor_editorial.FACTUAL_HOLD, "experience": "explore",
                  "validation": {"status": "flagged"}, "publication": {"status": "draft"}}
