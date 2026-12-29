@@ -221,3 +221,21 @@ after each location, and resumes the same input/model/world plan using those
 checkpoints. Draft pilot lore is isolated from the shared world store. The
 pipeline still requires both paid authorization gates, and the deterministic
 factual and lore checks remain downstream of structured response validation.
+
+### Phase 3C.2: draft editorial pilot
+
+An explicit editorial flag versions the pilot checkpoint and provider prompt
+namespace. Bounded identity-checked Wikimedia research extracts source-backed
+facts and distinguishes exact place evidence from locality context; optional
+NPS park-description lookup is enabled with an environment key. The evidence
+gate avoids paid requests for thin research. Source excerpts are untrusted
+data and remain attributed alongside generated claims. Rule-based quality
+checks and a separate structured model review can authorize one revision
+through the existing paid guard; a failed draft is flagged, not publishable
+or eligible for automatic audio planning.
+
+Imagine alternates story themes, passes recent-opening and phrase summaries
+to the model, sends only established nearby fictional names, and excludes
+contradictory or rejected draft lore from canon. The pipeline remains a pilot:
+geographic expansion, additional historical archives, broader regional
+synthesis and full narrative-arc orchestration are not part of this change.

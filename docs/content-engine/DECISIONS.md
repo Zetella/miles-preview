@@ -57,3 +57,10 @@
   estimated and held against future duplicate execution. Persist response and
   settlement together, preserve ledger history, bound retries, and checkpoint
   draft pilot results rather than modifying production content.
+
+- **Phase 3C.2:** Treat registry entries as discovery, not storytelling evidence.
+  Require concrete evidence and scope before spending, allow a bounded
+  editorial revision, and flag unsuccessful drafts. Do not replace a narrow
+  evidence base with model invention. Separate draft pilot canon from
+  published lore; quality review is a screening mechanism, not a factual
+  accuracy guarantee.

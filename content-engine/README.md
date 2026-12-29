@@ -184,3 +184,53 @@ Keep the budget ledger and checkpoints private and backed up; they contain
 generated draft data and accounting history. They contain no API keys.
 Historical successful requests from 3C do not have the new atomic payload
 checkpoints, so not all historical generation can be recovered.
+
+### Phase 3C.2 — editorial pilot (opt-in, draft-only)
+
+Run the same Thomaston candidates with `--editorial` to compare with the
+3C.1 results. This has its own versioned checkpoint and does not rewrite the
+previous pilot, markers, saved journeys, published content, or audio. Preview
+does not perform research or paid calls:
+
+```bash
+cd ~/miles-preview/content-engine
+python3 -m unittest discover -s tests -t .
+python3 -m miles_content validate
+python3 -m miles_content phase3c-pilot --editorial \
+  --phase3a-report state/thomaston-phase3a-v2.json \
+  --discovery-report state/thomaston-discovery-v2.json \
+  --provider gemini --out state/thomaston-phase3c2-preview.json
+```
+
+The live editorial plan still requires both the paid configuration gate and
+explicit CLI authorization. It looks up existing Wikidata identifiers and
+referenced factual properties, follows their English Wikipedia sitelinks,
+searches geographically nearby Wikipedia articles, and retains bounded
+identity-checked article extracts with revision URL, attribution and evidence
+scope. District research may use clearly labelled town context, not conflate
+the two. Optional `NPS_API_KEY` enables a free-key NPS park description adapter
+with exact-name/coordinate checks; no extra key is needed for the regular
+Wikimedia path. Other archives and regional cross-location factual synthesis
+remain future work. API references:
+[Wikimedia search](https://www.mediawiki.org/wiki/API:Search_and_discovery),
+[Wikidata claims](https://www.mediawiki.org/wiki/API:Presenting_Wikidata_knowledge),
+[NPS API](https://www.nps.gov/subjects/developer/get-started.htm).
+
+Explore must have at least two concrete sourced facts before paid assessment or
+narration. Narration length follows the evidence; generic metadata, ungrounded
+numeric detail, unsupported evidence IDs, formulaic openings, repeated motifs,
+and real-world instructions are flagged. An independent structured model
+review checks factual support, paraphrasing and story quality. Imagine rotates
+themes, tracks nearby established names and recent motifs, distinguishes
+fiction from reality, and withholds conflicting or editorially failed drafts
+from live canon. At most one editorial rewrite is attempted; each generation
+and review uses the existing paid guard. The separate preview includes one
+possible rewrite and review per attempt, but remains an estimate rather than a
+guaranteed charge. Transport retries and actual usage are governed by the
+existing ledger. No automated review can guarantee factual correctness;
+flagged drafts cannot enter audio planning unless explicitly human approved.
+
+Live reports retain individual quality checks, research provenance and
+`editorialSummary`. The existing 3C.1 command is unchanged without
+`--editorial`. If public source APIs fail, the new path may intentionally
+produce fewer Explore drafts rather than generating registry-only filler.

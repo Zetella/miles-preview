@@ -109,6 +109,12 @@ def plan_audio(library, jobs, config, profile_id, narration_ids=None, priority=0
             continue
         if narration["publication"]["status"] == "withdrawn":
             continue
+        if (narration.get("variant") or {}).get("edition") == "3c.2":
+            validation = (narration.get("validation") or {}).get("status")
+            if validation != "human_approved" and (validation != "auto_passed" or not
+                    (narration.get("editorial") or {}).get("accepted")):
+                result["blockedEditorial"] = result.get("blockedEditorial", 0) + 1
+                continue
         key = cache_key(profile, narration["text"])
         if (profile_id, key) in ready:
             result["satisfied"] += 1
@@ -140,3 +146,4 @@ def claim_next(jobs, budget, config):
         jobs.transition(job["id"], "blocked_budget", error=str(error))
         return None
     return jobs.transition(job["id"], "reserved")
+

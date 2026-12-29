@@ -55,7 +55,8 @@
         "exploreNarration": 4096,
         "imagineWorldbuilding": 4096,
         "worldConsistency": 2048,
-        "imagineNarration": 3072
+        "imagineNarration": 3072,
+        "editorialReview": 2048
       },
       "maxAttempts": 2,
       "thinkingByModel": {
@@ -75,5 +76,9 @@
       "maxImagineDiscoveries": 5,
       "maxTotalPaidRequests": 120
     }
+  },
+  "editorial": {
+    "active": false,
+    "maxRevisions": 1
   }
 }

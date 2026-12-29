@@ -19,3 +19,10 @@
   output/thinking configuration and resumable pilot implemented. Offline
   regression coverage added; authorized real Gemini pilot validation remains
   outstanding before automated premium audio integration.
+
+- Phase 3C.2 — opt-in editorial pilot: deeper bounded Wikimedia research,
+  optional NPS source, evidence gate, diverse Imagine themes, consistency
+  handling, independent review and bounded rewrite. Offline tests are
+  required; compare live pilot quality before premium audio. Broader
+  regional synthesis, archive integrations and multi-stop story arcs remain
+  follow-up work.

@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, Protocol, Sequence
 
-from . import schema
+from . import schema, editorial
 from .publish import atomic_write
 from .jobs import JobStore
 
@@ -370,8 +370,14 @@ def detect_lore_contradictions(world: dict, interpretation: dict, *, generation_
     namespaces = memory.get("namespaces") or {}
     memory_scope = namespaces.get(generation_mode) or memory
     contradictions = []
-    place_space = memory_scope.get("places") or memory.get("places") or {}
-    char_memory = memory_scope.get("characters") or memory.get("characters") or {}
+    if generation_mode == "live":
+        # Never fall back to mock canon when the live namespace is empty.
+        live = namespaces.get("live") or memory.get("canon") or {}
+        place_space = live.get("places") or {}
+        char_memory = live.get("characters") or {}
+    else:
+        place_space = memory_scope.get("places") or memory.get("places") or {}
+        char_memory = memory_scope.get("characters") or memory.get("characters") or {}
     place_memory = place_space.get(interpretation["placeId"])
     if place_memory:
         for field in ("fictionalPlaceName", "locationClassification"):
@@ -564,6 +570,7 @@ def run_phase3b_batch(*, phase3a_report: dict, world: dict, base_places: dict[st
     if provider.paid and not config["safety"]["allowPaidCalls"]:
         raise PermissionError("Paid narration providers are disabled by safety.allowPaidCalls=false")
     generation_mode = "live" if getattr(provider, "paid", False) else "mock"
+    use_editorial = editorial.enabled(config)
 
     rows = list(phase3a_report.get("results", []))
     enriched_places = []
@@ -605,6 +612,20 @@ def run_phase3b_batch(*, phase3a_report: dict, world: dict, base_places: dict[st
             counts["cacheHits"] += 1
             result_rows.append(previous)
             continue
+        if use_editorial:
+            previous_texts = [r["narrationRecord"]["text"] for r in result_rows if r.get("narrationRecord")]
+            place["editorialTheme"] = editorial.theme_for(len(result_rows))
+            place["editorialContext"] = editorial.recent_context(previous_texts)
+            established = ((world.get("memory") or {}).get("canon") or {}).get("places", {})
+            local_neighbors = []
+            for neighbor in nearby.get(pid, []):
+                known = established.get(neighbor["toPlaceId"], {})
+                related = {"toPlaceId": neighbor["toPlaceId"], "relation": "nearby geography (not a verified route)"}
+                if known.get("fictionalPlaceName"):
+                    related["toFictionalName"] = known["fictionalPlaceName"]
+                local_neighbors.append(related)
+        else:
+            local_neighbors = nearby.get(pid, [])
         interp_key = interpretation_cache_key(
             place=place,
             world=world,
@@ -619,13 +640,13 @@ def run_phase3b_batch(*, phase3a_report: dict, world: dict, base_places: dict[st
                 interpretation = provider.generate_interpretation(
                     world=world,
                     place=place,
-                    nearby=nearby.get(pid, []),
+                    nearby=local_neighbors,
                     narrative_mode=narrative_mode,
                 )
                 interpretation.setdefault("placeId", place["id"])
                 interpretation.setdefault("placeName", place.get("name"))
                 interpretation.setdefault("location", place.get("location"))
-                interpretation.setdefault("nearbyGeographicRelationships", nearby.get(pid, []))
+                interpretation.setdefault("nearbyGeographicRelationships", local_neighbors)
             else:
                 interpretation = build_interpretation(place, world, nearby=nearby.get(pid, []))
             interpretation_cache.save(interp_key, interpretation)
@@ -638,12 +659,22 @@ def run_phase3b_batch(*, phase3a_report: dict, world: dict, base_places: dict[st
         contradictions = detect_lore_contradictions(world, interpretation, generation_mode=generation_mode)
         if hasattr(provider, "assess_consistency"):
             consistency = provider.assess_consistency(world=world, interpretation=interpretation)
+            if use_editorial and not consistency.get("isConsistent") and not consistency.get("issues"):
+                contradictions.append({"type": "provider_consistency_issue", "detail": "Provider rejected consistency without details"})
             for issue in consistency.get("issues", []):
                 contradictions.append({
                     "type": issue.get("type") or "provider_consistency_issue",
                     "detail": issue.get("detail") or "",
                 })
         status = _resolve_review_status(row, contradictions=contradictions)
+        if use_editorial:
+            established = ((world.get("memory") or {}).get("canon") or {}).get("places", {})
+            current_name = interpretation.get("fictionalPlaceName", "").strip().casefold()
+            if any(other != pid and current_name == old.get("fictionalPlaceName", "").strip().casefold()
+                   for other, old in established.items() if current_name):
+                contradictions.append({"type": "duplicate_fictional_name", "detail": current_name})
+            if contradictions and status == "accepted":
+                status = "requires_manual_review"
         counts[status] += 1
         if contradictions:
             counts["contradictions"] += len(contradictions)
@@ -673,21 +704,40 @@ def run_phase3b_batch(*, phase3a_report: dict, world: dict, base_places: dict[st
                 narration_cache_hit = True
                 counts["cacheHits"] += 1
             else:
-                payload = provider.generate({
+                request = {
                     "world": world,
                     "place": place,
                     "interpretation": interpretation,
                     "variant": variant,
                     "perspective": perspective,
                     "narrativeMode": narrative_mode,
-                })
+                }
+                if use_editorial:
+                    request.update(editorial=True, editorialContext=place["editorialContext"],
+                                   theme=place["editorialTheme"])
+                    payload, quality = editorial.generate_reviewed(provider, request, "imagine", config)
+                    payload = {**payload, "editorial": quality}
+                else:
+                    payload = provider.generate(request)
                 narration_cache.save(nkey, payload)
             narration_record = _as_narration_record(
                 place, world, variant, perspective, payload, interpretation, generation_mode
             )
+            if use_editorial:
+                quality = payload.get("editorial") or {"accepted": False, "issues": ["missing_editorial_result"]}
+                narration_record["id"] += ":3c2"
+                narration_record["variant"]["edition"] = editorial.VERSION
+                narration_record["editorial"] = quality
+                if not quality["accepted"]:
+                    narration_record["validation"]["status"] = "flagged"
+                    narration_record["validation"]["checks"] += quality["issues"]
+                    counts[status] -= 1
+                    status = "requires_manual_review"
+                    counts[status] += 1
             counts["generatedNarrations"] += 1
 
-        _update_world_memory(world, interpretation, generation_mode=generation_mode)
+        if not use_editorial or status == "accepted":
+            _update_world_memory(world, interpretation, generation_mode=generation_mode)
         result_rows.append({
             "placeId": pid,
             "placeName": place.get("name"),
