@@ -82,11 +82,10 @@ def _estimate_phase3c_pilot_cost(config: dict, *, explore_count: int, imagine_co
         "imagineNarration": {"in": 1700, "out": 360, "count": imagine_count},
     }
     if editorial.enabled(config):
-        turns = min(1, max(0, int((config.get("editorial") or {}).get("maxRevisions", 1)))) + 1
         assumptions["assessment"]["in"] = 5000
-        assumptions["exploreNarration"].update({"in": 4500, "count": explore_count * turns})
-        assumptions["imagineNarration"].update({"in": 5000, "count": imagine_count * turns})
-        assumptions["editorialReview"] = {"in": 7000, "out": 2048, "count": (explore_count + imagine_count) * turns}
+        assumptions["exploreNarration"].update({"in": 4500, "count": explore_count})
+        assumptions["imagineNarration"].update({"in": 5000, "count": imagine_count})
+        assumptions["editorialReview"] = {"in": 7000, "out": 2048, "count": explore_count + imagine_count}
     rows = []
     total_micro = 0
     output_defaults = {"assessment": 3072, "exploreNarration": 4096,

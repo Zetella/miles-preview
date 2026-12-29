@@ -100,23 +100,21 @@ class EditorialTests(unittest.TestCase):
             raise RuntimeError("mock-only")
         self.assertNotIn("mock-only", str(NPSStorySource("mock-only", fetch=fail).collect(park)))
 
-    def test_quality_retries_once_and_keeps_feedback(self):
-        config = load_config()
-        facts = research_packet()["facts"]
-        claims = [{"claimId": f["claimId"], "claimKey": f["claimKey"], "evidenceType": "documented"} for f in facts]
-        weak = {"text": "Passing through Example brings you into a designated historic district.", "claims": claims}
-        good = {"text": "A mill gave this town its early purpose. Several families founded the community in 1840, and local trade grew when the railroad opened in 1880.", "claims": claims}
+    def test_quality_repairs_imagine_opening_without_paid_regeneration(self):
+        expected = ("The ferryman delivered a letter before supper. "
+                    "The baker read it aloud, and by midnight everyone knew about the missing pear tree.")
         provider = mock.Mock()
-        provider.generate.side_effect = [weak, good]
+        provider.generate.return_value = {"text": "In our story, " + expected[0].lower() + expected[1:]}
         provider.review_draft.return_value = {"accepted": True, "issues": []}
-        result, quality = editorial.generate_reviewed(provider, {"duration": "short", "selectedFacts": facts}, "explore", config)
-        self.assertEqual(result, good)
+        result, quality = editorial.generate_reviewed(provider, {"variant": "short"}, "imagine", load_config())
+        self.assertEqual(result["text"], expected)
         self.assertTrue(quality["accepted"])
-        self.assertEqual(provider.generate.call_count, 2)
-        self.assertIn("formulaic_opening", provider.generate.call_args.args[0]["editorialFeedback"])
+        self.assertEqual(quality["revision"], "removed_stock_opening")
+        self.assertIn("formulaic_opening", quality["attempts"][0]["issues"])
+        provider.generate.assert_called_once()
         provider.review_draft.assert_called_once()
 
-    def test_independent_reviewer_can_reject_both_attempts(self):
+    def test_independent_reviewer_flags_uncertainty_without_regenerating(self):
         config = load_config()
         facts = research_packet()["facts"]
         payload = {"text": "A mill gave this town its early purpose. Several families founded the community in 1840, and local trade grew when the railroad opened in 1880.",
@@ -126,8 +124,8 @@ class EditorialTests(unittest.TestCase):
         provider.review_draft.return_value = {"accepted": False, "issues": ["unsupported implication"]}
         _, quality = editorial.generate_reviewed(provider, {"duration": "short", "selectedFacts": facts}, "explore", config)
         self.assertFalse(quality["accepted"])
-        self.assertEqual(provider.review_draft.call_count, 2)
-        self.assertEqual(provider.generate.call_count, 2)
+        provider.review_draft.assert_called_once()
+        provider.generate.assert_called_once()
 
     def test_unsupported_numbers_and_ids_are_rejected(self):
         facts = research_packet()["facts"]
@@ -218,6 +216,50 @@ class EditorialTests(unittest.TestCase):
         self.assertEqual(result["replacesNarrationId"], draft["id"])
         self.assertTrue(result["requiresReview"])
         self.assertEqual(report, snapshot)
+
+    def test_corridor_recovery_overlay_preserves_originals(self):
+        from miles_content.schema import text_sha256
+
+        scene = ("The ferryman delivered a letter before supper. "
+                 "The baker read it aloud, and by midnight everyone knew about the missing pear tree.")
+        def row(narration_id, text):
+            return {"placeId": PLACE["id"], "placeName": PLACE["name"], "fictionalInterpretation": {},
+                    "narrationRecord": {"id": narration_id, "experience": "imagine", "text": text,
+                        "textSha256": text_sha256(text), "variant": {"depth": "short", "perspective": "traveler"},
+                        "validation": {"status": "flagged"}, "publication": {"status": "draft"}}}
+
+        approved_id = corridor_editorial.APPROVED_IMAGINE
+        revised_id = sorted(corridor_editorial.OPENING_ONLY)[0]
+        wrapped = "In our story, " + scene[0].lower() + scene[1:]
+        report = {"live": {"explore": [], "imagine": {"results": [row(approved_id, scene), row(revised_id, wrapped)]}}}
+        original = copy.deepcopy(report)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch("urllib.request.urlopen") as network:
+            folder = Path(tmp)
+            preview = corridor_editorial.recovery_preview(report, folder, load_config())
+            self.assertEqual(len(preview["actions"]), 2)
+            self.assertTrue(all(item["textEstimateUsd"] == 0 for item in preview["actions"]))
+            self.assertEqual(list(folder.iterdir()), [])
+            corridor_editorial.approve_recovery(report, folder, approved_id, None)
+            corridor_editorial.approve_recovery(report, folder, revised_id, None)
+            overlay = corridor_editorial.apply_recovery(copy.deepcopy(report), folder)
+            network.assert_not_called()
+        self.assertEqual(report, original)
+        records = [draft for _, draft in corridor_editorial.drafts(overlay)]
+        self.assertEqual([draft["text"] for draft in records], [scene, scene])
+        self.assertTrue(all(draft["validation"]["status"] == "human_approved" for draft in records))
+        self.assertEqual(records[0]["textSha256"], text_sha256(scene))
+
+    def test_cordele_recovery_preview_holds_factual_draft(self):
+        draft = {"id": corridor_editorial.FACTUAL_HOLD, "experience": "explore",
+                 "validation": {"status": "flagged"}, "publication": {"status": "draft"}}
+        report = {"live": {"explore": [{"placeName": "Cordele", "narrationRecords": [draft]}],
+                           "imagine": {"results": []}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            preview = corridor_editorial.recovery_preview(report, Path(tmp), load_config())
+        self.assertEqual(preview["actions"][0]["action"], "hold_for_factual_verification")
+        self.assertEqual(preview["audioEstimateUsdIfAllProposedRecordingsMissing"], 0)
+        with self.assertRaisesRegex(ValueError, "specific recovery action"):
+            corridor_editorial.regenerate(report, draft["id"], authorized=True)
 
     def test_thin_evidence_skips_all_paid_generation(self):
         config = load_config()

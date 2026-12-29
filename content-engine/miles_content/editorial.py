@@ -158,27 +158,43 @@ def check_draft(payload, request, mode):
             "accepted": not issues, "reusedPhrases": reused}
 
 
+_IMAGINE_WRAPPER = re.compile(
+    r"^(?:in our story|in this (?:imagined|imaginary|fictional) world|according to the lore here),\s+",
+    re.IGNORECASE,
+)
+
+
+def trim_imagine_opening(text):
+    """Remove a known framing clause without rewriting the scene."""
+    match = _IMAGINE_WRAPPER.match(text)
+    if not match:
+        return text
+    scene = text[match.end():]
+    return scene[:1].upper() + scene[1:]
+
+
 def generate_reviewed(provider, request, mode, config):
-    """At most one content revision. Every provider call still passes its existing budget guard."""
-    attempts = min(1, max(0, int((config.get("editorial") or {}).get("maxRevisions", 1)))) + 1
+    """Apply a narrow local style edit when possible, then review the resulting draft."""
+    payload = provider.generate({**request, "editorialAttempt": 0})
+    quality = check_draft(payload, request, mode)
     history = []
-    for index in range(attempts):
-        current = {**request, "editorialAttempt": index}
-        if history:
-            current["editorialFeedback"] = history[-1]["issues"]
-        payload = provider.generate(current)
-        quality = check_draft(payload, current, mode)
-        if quality["accepted"] and hasattr(provider, "review_draft"):
-            review = provider.review_draft(current, payload, mode)
-            if not review.get("accepted") or review.get("issues"):
-                quality["accepted"] = False
-                quality["issues"].extend(str(issue)[:160] for issue in review.get("issues", []) or ["editor_review_rejected"])
-                quality["score"] = min(quality["score"], 60)
-            quality["modelReview"] = review
-        history.append(quality)
-        if quality["accepted"]:
-            break
-    return payload, {**history[-1], "attempts": history, "policyVersion": VERSION}
+    if (mode == "imagine" and (config.get("editorial") or {}).get("maxRevisions", 1)
+            and set(quality["issues"]) in ({"formulaic_opening"}, {"formulaic_opening", "repeated_opening"})):
+        revised = trim_imagine_opening(payload["text"])
+        if revised != payload["text"]:
+            history.append(quality)
+            payload = {**payload, "text": revised}
+            quality = check_draft(payload, request, mode)
+            quality["revision"] = "removed_stock_opening"
+    if quality["accepted"] and hasattr(provider, "review_draft"):
+        review = provider.review_draft(request, payload, mode)
+        if not review.get("accepted") or review.get("issues"):
+            quality["accepted"] = False
+            quality["issues"].extend(str(issue)[:160] for issue in review.get("issues", []) or ["editor_review_rejected"])
+            quality["score"] = min(quality["score"], 60)
+        quality["modelReview"] = review
+    history.append(quality)
+    return payload, {**quality, "attempts": history, "policyVersion": VERSION}
 
 
 def theme_for(index):
