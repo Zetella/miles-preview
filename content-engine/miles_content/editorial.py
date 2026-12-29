@@ -1,0 +1,152 @@
+"""Deterministic draft gate and bounded, provider-independent editorial revision."""
+import re
+from collections import Counter
+
+VERSION = "3c.2"
+THEMES = ("local history and ordinary lives", "trade, craft or a local industry",
+          "a mystery or forgotten event", "customs, festivals and food",
+          "a character's dilemma or political tension", "wildlife or a distinctive landscape",
+          "architecture or engineering", "a journey with a beginning, turn and resolution")
+
+
+def enabled(config):
+    return bool((config.get("editorial") or {}).get("active"))
+
+
+def words(text):
+    return re.findall(r"[a-z0-9]+(?:'[a-z]+)?", (text or "").lower())
+
+
+def concrete_facts(research, limit=8):
+    refs = research.get("references", [])
+    facts, seen = [], set()
+    conflicts = {row.get("claimKey") for row in research.get("conflicts", [])}
+    for fact in research.get("facts", []):
+        statement = str(fact.get("statement", ""))
+        lower = statement.lower()
+        if fact.get("evidenceType") != "documented" or fact.get("claimKey") in conflicts:
+            continue
+        if not fact.get("storyScope") or not any(
+            isinstance(i, int) and 0 <= i < len(refs) and refs[i].get("url")
+            for i in fact.get("referenceIndexes", [])
+        ):
+            continue
+        if re.search(r"^(discovery category|tag |wikidata label|documented date)", lower):
+            continue
+        if re.search(r"\b(listed on|added to|designated|registered on|national register|historic district|historic site)\b", lower) and not re.search(
+            r"\b(built|constructed|designed|established|founded|opened|served|operated|worked|home to|lived|developed|produced|destroyed|burned|manufactured|restored|president|treatment|railroad|railway|mill|architecture|settled|grew|grew up|mineral|springs|flowed)\b", lower):
+            continue
+        if not fact.get("claimKey", "").startswith("wikidata:") and not (
+            len(words(statement)) >= 9 and re.search(
+                r"\b(1[5-9]\d{2}|20\d{2}|century|built|constructed|designed|established|founded|opened|served|operated|worked|lived|developed|produced|destroyed|burned|manufactured|restored|president|architecture|industry|geology|railroad|railway|mill|treatment|settled|grew|located|flows|formed|mineral|springs)\b", lower)
+        ):
+            continue
+        norm = " ".join(words(statement))
+        if norm in seen:
+            continue
+        seen.add(norm)
+        facts.append(fact)
+    facts.sort(key=lambda f: (f.get("storyScope") != "place", f.get("category") == "general", -float(f.get("confidence", 0))))
+    # Do not let a single category swamp all of the evidence; retain a few of each.
+    selected, categories = [], Counter()
+    for fact in facts:
+        cat = fact.get("category", "general")
+        if categories[cat] >= 4:
+            continue
+        selected.append(fact)
+        categories[cat] += 1
+        if len(selected) >= limit:
+            break
+    return selected
+
+
+def explore_duration(facts):
+    return "extended" if len(facts) >= 7 else "standard" if len(facts) >= 4 else "short"
+
+
+def recent_context(texts):
+    recent = [str(t) for t in texts if t][-6:]
+    repeated = Counter()
+    stop = {"the", "and", "that", "with", "from", "this", "they", "were", "their", "where", "what", "into",
+            "there", "when", "these", "would", "could", "have", "will", "which", "might", "about", "just",
+            "your", "here", "those", "through", "along", "while", "their", "been", "over", "once", "some"}
+    for text in recent:
+        tokens = words(text)
+        repeated.update(set(" ".join(tokens[i:i+2]) for i in range(len(tokens)-1)
+                            if all(len(w) >= 4 and w not in stop for w in tokens[i:i+2])))
+    return {"recentOpenings": [" ".join(words(t)[:5]) for t in recent],
+            "overusedPhrases": sorted(p for p, count in repeated.items() if count >= 2)[:20]}
+
+
+def check_draft(payload, request, mode):
+    text = str(payload.get("text") or "").strip()
+    tokens = words(text)
+    lower = text.lower()
+    issues = []
+    minimum, maximum = {"short": (22, 65), "standard": (55, 135), "extended": (115, 285)}.get(
+        request.get("duration") or request.get("variant"), (30, 150))
+    if not minimum <= len(tokens) <= maximum:
+        issues.append("duration_word_count")
+    if re.match(r"^(passing through|as you travel|welcome to|take note of|listen closely|keep your eyes|keep an ear out)\b", lower):
+        issues.append("formulaic_opening")
+    if re.search(r"\b(recognized for its (?:historic|preserved)|recognized as a notable historic|offering a glimpse into|preserved site recognized|link on our map|registry reference|as an ai|json schema)\b", lower):
+        issues.append("generic_or_metadata_filler")
+    if re.search(r"\b(you can hear|you can see|you will see|keep your eyes|look (?:left|right|ahead)|turn (?:left|right)|take (?:the )?exit|toss .{0,65} into|throw .{0,65} into)\b", lower):
+        issues.append("unverified_sensory_or_real_world_instruction")
+    if re.search(r"\b(\w+)\s+\1\s+\1\b", lower):
+        issues.append("repeated_words")
+    context = request.get("editorialContext") or {}
+    if any(" ".join(tokens[:5]) == op for op in context.get("recentOpenings", [])):
+        issues.append("repeated_opening")
+    phrase_text = " ".join(tokens)
+    reused = [p for p in context.get("overusedPhrases", []) if re.search(r"\b" + re.escape(p) + r"\b", phrase_text)]
+    if len(reused) >= 2:
+        issues.append("repetitive_regional_vocabulary")
+    if mode == "explore":
+        selected = {f["claimId"]: f for f in request.get("selectedFacts", [])}
+        claims = payload.get("claims", [])
+        used = set()
+        for claim in claims:
+            fact = selected.get(claim.get("claimId"))
+            if not fact or claim.get("claimKey") != fact.get("claimKey") or claim.get("evidenceType") != fact.get("evidenceType"):
+                issues.append("unsupported_claim_reference")
+            else:
+                used.add(fact["claimId"])
+        if len(used) < min(2, len(selected)) or not selected:
+            issues.append("insufficient_used_evidence")
+        evidence_text = " ".join(f["statement"] for f in selected.values())
+        if not set(re.findall(r"\b\d+(?:\.\d+)?\b", text)) <= set(re.findall(r"\b\d+(?:\.\d+)?\b", evidence_text)):
+            issues.append("unsupported_numeric_detail")
+    else:
+        if not re.search(r"\b(in this (?:imagined|imaginary|fictional) world|in the (?:realm|world|tales|lore) of|in our story|in this tale|imagine)\b", lower):
+            issues.append("fictional_framing_missing")
+    issues = list(dict.fromkeys(issues))
+    return {"score": max(0, 100 - 20*len(issues)), "issues": issues, "wordCount": len(tokens),
+            "accepted": not issues, "reusedPhrases": reused}
+
+
+def generate_reviewed(provider, request, mode, config):
+    """At most one content revision. Every provider call still passes its existing budget guard."""
+    attempts = min(1, max(0, int((config.get("editorial") or {}).get("maxRevisions", 1)))) + 1
+    history = []
+    for index in range(attempts):
+        current = {**request, "editorialAttempt": index}
+        if history:
+            current["editorialFeedback"] = history[-1]["issues"]
+        payload = provider.generate(current)
+        quality = check_draft(payload, current, mode)
+        if quality["accepted"] and hasattr(provider, "review_draft"):
+            review = provider.review_draft(current, payload, mode)
+            if not review.get("accepted") or review.get("issues"):
+                quality["accepted"] = False
+                quality["issues"].extend(str(issue)[:160] for issue in review.get("issues", []) or ["editor_review_rejected"])
+                quality["score"] = min(quality["score"], 60)
+            quality["modelReview"] = review
+        history.append(quality)
+        if quality["accepted"]:
+            break
+    return payload, {**history[-1], "attempts": history, "policyVersion": VERSION}
+
+
+def theme_for(index):
+    return THEMES[index % len(THEMES)]
