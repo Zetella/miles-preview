@@ -16,6 +16,8 @@ Phase 2 adds reusable geographic discovery with public datasets (OpenStreetMap, 
 `discover` is dry-run by default (no publication); `--apply` merges proposals into a local draft
 library file in `state/` with `publication.status=draft` and `validation.status=unvalidated`.
 `--apply` is safely refused if any source fails unless `--allow-partial-sources` is explicitly set.
+Scoring separates **source reliability** from **storytelling potential**, and each candidate
+includes human-readable scoring explanations and rejection reasons.
 
 ## Google Cloud Shell quick start (exact commands)
 
@@ -71,5 +73,18 @@ Sources, licensing and duplicate exclusions:
             print(" ", s.get("type"), s.get("ref"), s.get("license"), s.get("url"))
     print("\\nDuplicate exclusions:")
     for d in r["duplicates"][:50]:
-        print(" ", d["targetId"], d["id"], d["reason"])
+        print(" ", d["targetId"], d["id"], d["name"], "->", d.get("duplicateOfName"), d["reason"])
+    PY
+
+Candidate scoring explanations and rejection reasons:
+
+    python3 - <<'PY'
+    import json
+    r=json.load(open("state/thomaston-discovery.json"))
+    for t in r["results"]:
+        print("\\nTarget:", t["targetId"])
+        print(" category counts:", t["classificationDiagnostics"]["categoryCounts"])
+        print(" kind counts:", t["classificationDiagnostics"]["candidateKindCounts"])
+        for c in t["evaluatedCandidates"][:20]:
+            print(" ", c["name"], c["decision"], c["rejectionReason"], c["scores"], c["explanation"])
     PY

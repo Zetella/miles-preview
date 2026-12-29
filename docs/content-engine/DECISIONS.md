@@ -30,3 +30,5 @@
 15. **Adaptive density is environment-based.** Selection caps and spacing vary by inferred or explicit environment (`rural`, `urban`, `highway`, `pedestrian`) instead of hardcoded per-location lists.
 16. **Failed source != zero results.** Discovery reports source failures explicitly and marks target/report coverage incomplete; successful source calls with zero matches remain `status=ok` with `count=0`.
 17. **Partial-source safety on apply.** Draft merge (`discover --apply`) is blocked when any source fails unless an operator explicitly opts in with `--allow-partial-sources`.
+18. **Reliability and story value are scored separately.** A source can be trustworthy but still low storytelling value (for example ordinary administrative entities), so rank uses distinct source-reliability and storytelling-potential components.
+19. **Low-priority institutional defaults.** Ordinary schools, administrative organizations, radio stations, utility structures and cemeteries start with reduced priority unless additional significance evidence appears.
