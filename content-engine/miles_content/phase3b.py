@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Optional, Protocol, Sequence
 
 from . import schema
+from .publish import atomic_write
 from .jobs import JobStore
 
 DEFAULT_WORLD_ID = "glasswater-marches"
@@ -142,7 +143,7 @@ class WorldStore:
     def save(self, world: dict):
         world = copy.deepcopy(world)
         world["updatedAt"] = _utc_now()
-        self._path(world["id"]).write_text(json.dumps(world, indent=2) + "\n", encoding="utf-8")
+        atomic_write(self._path(world["id"]), (json.dumps(world, indent=2) + "\n").encode("utf-8"))
 
     def ensure_default_world(self) -> dict:
         world = self.load(DEFAULT_WORLD_ID)
@@ -195,7 +196,7 @@ class JsonCache:
         return json.loads(path.read_text("utf-8"))
 
     def save(self, cache_key: str, payload: dict):
-        self._path(cache_key).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        atomic_write(self._path(cache_key), (json.dumps(payload, indent=2) + "\n").encode("utf-8"))
 
 
 class FictionInterpretationCache(JsonCache):
@@ -555,7 +556,7 @@ def run_phase3b_batch(*, phase3a_report: dict, world: dict, base_places: dict[st
                       provider: ImagineNarrationProvider,
                       config: dict, jobs: Optional[JobStore] = None,
                       variant: str = "standard", perspective: str = "traveler",
-                      narrative_mode: str = "standalone") -> dict:
+                      narrative_mode: str = "standalone", resume_results=None, on_result=None, on_place=None) -> dict:
     if variant not in NARRATION_VARIANTS:
         raise ValueError(f"Unknown variant {variant!r}")
     if perspective not in PERSPECTIVES:
@@ -590,9 +591,20 @@ def run_phase3b_batch(*, phase3a_report: dict, world: dict, base_places: dict[st
         "contradictions": 0,
     }
 
+    completed = {row["placeId"]: row for row in (resume_results or [])}
     for row in rows:
         pid = row["placeId"]
         place = by_id[pid]
+        if on_place:
+            on_place(place, len(result_rows), len(rows), pid in completed)
+        if pid in completed:
+            previous = completed[pid]
+            counts[previous["resolution"]] += 1
+            counts["generatedNarrations"] += int(previous["narrationRecord"] is not None)
+            counts["contradictions"] += len(previous["consistencyContradictions"])
+            counts["cacheHits"] += 1
+            result_rows.append(previous)
+            continue
         interp_key = interpretation_cache_key(
             place=place,
             world=world,
@@ -692,6 +704,8 @@ def run_phase3b_batch(*, phase3a_report: dict, world: dict, base_places: dict[st
             "fictionalInterpretation": interpretation,
             "narrationRecord": narration_record,
         })
+        if on_result:
+            on_result(result_rows, world)
 
     return {
         "createdAt": _utc_now(),
@@ -710,3 +724,4 @@ def run_phase3b_batch(*, phase3a_report: dict, world: dict, base_places: dict[st
         },
         "results": result_rows,
     }
+
