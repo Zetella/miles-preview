@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import jobs as jobs_module, legacy, publish as publish_module, schema
+from . import discovery, jobs as jobs_module, legacy, publish as publish_module, schema
 from .budget import Budget, MICRO
 from .config import load_config
 
@@ -80,6 +80,29 @@ def cmd_schema(args):
     print("wrote", target)
 
 
+def cmd_discover(args):
+    config = discovery.load_discovery_config(args.config)
+    lib = legacy.import_legacy(args.root)
+    report = discovery.discover_candidates(lib, config, dry_run=(not args.apply))
+    if args.out:
+        publish_module.atomic_write(Path(args.out), (json.dumps(report, indent=2) + "\n").encode("utf-8"))
+    if args.apply and report.get("sourceErrors") and not args.allow_partial_sources:
+        print("refusing --apply because one or more sources failed; rerun when sources are healthy or pass --allow-partial-sources")
+        for error in report["sourceErrors"]:
+            print(f"  source-failure target={error['targetId']} source={error['source']}: {error['error']}")
+        return 2
+    if args.apply:
+        merged = discovery.merge_discoveries_as_drafts(lib, report)
+        out = Path(args.apply_out or (STATE / "discovery-library.json"))
+        publish_module.atomic_write(out, (json.dumps(merged, ensure_ascii=True, indent=1) + "\n").encode("utf-8"))
+        print(f"applied {len(report['proposedPlaces'])} draft discoveries -> {out}")
+    print(f"dry-run={report['dryRun']} targets={len(report['results'])} proposed={len(report['proposedPlaces'])} duplicates={len(report['duplicates'])} coverage={report.get('coverage', {}).get('status')}")
+    for row in report["results"]:
+        print(f"- {row['targetId']} mode={row['mode']} env={row['environment']} selected={row['selected']} duplicates={row['duplicates']} coverage={row.get('coverage', {}).get('status')}")
+    if args.out:
+        print("report", args.out)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="miles_content")
     parser.add_argument("--root", default=str(REPO), help="Miles repository root")
@@ -95,6 +118,15 @@ def main(argv=None):
     p = sub.add_parser("plan-audio")
     p.add_argument("--profile", default="gemini-algieba-v1", choices=("gemini-algieba-v1", "neural2-d-v1"))
     p.set_defaults(run=cmd_plan_audio)
+    p = sub.add_parser("discover")
+    p.add_argument("--config", required=True, help="Path to discovery pipeline configuration JSON.")
+    p.add_argument("--out", help="Where to write a discovery report JSON.")
+    p.add_argument("--apply", action="store_true",
+                   help="Merge discoveries into a local draft library file (never publishes).")
+    p.add_argument("--allow-partial-sources", action="store_true",
+                   help="Allow --apply even if one or more sources fail. Default is safe refusal.")
+    p.add_argument("--apply-out", help="Output file path for --apply; default content-engine/state/discovery-library.json.")
+    p.set_defaults(run=cmd_discover)
     args = parser.parse_args(argv)
     return args.run(args) or 0
 

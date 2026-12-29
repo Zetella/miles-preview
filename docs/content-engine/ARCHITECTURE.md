@@ -1,6 +1,6 @@
 # Miles Content Engine: architecture (Phase 1 foundation)
 
-Status: foundation only. Nothing here calls a paid API, generates audio, deploys infrastructure or changes `index.html`.
+Status: foundation + Phase 2 discovery pipeline. Nothing here calls paid APIs, deploys infrastructure or changes `index.html`.
 
 ## 1. What exists today (inspection)
 
@@ -102,8 +102,22 @@ Shards are content-addressed and checksummed in the manifest; unpublished record
 
 ```
 cd content-engine
-python3 -m miles_content validate | roundtrip | status | plan-audio | publish <dir> | export <dir> | schema
+python3 -m miles_content validate | roundtrip | status | plan-audio | discover --config <json> --out <report.json> | publish <dir> | export <dir> | schema
 python3 -m unittest discover -s tests -t .
 ```
 
 Runtime state (`content-engine/state/`) is git-ignored.
+
+## 10. Automated geographic discovery (Phase 2)
+
+- `discover` ingests from public datasets (OpenStreetMap Overpass, Wikidata SPARQL, Wikipedia geosearch), applies per-source rate limits and uses a fixed user-agent.
+- Source requests are bounded and resilient: per-source timeout, capped retries with backoff, and local response caching (`state/discovery-cache`) to reduce repeat API load.
+- Config-driven targets support three boundary modes:
+  - `area` (center+radius or bbox),
+  - `highway_corridor` (polyline + buffer),
+  - `walking_tour` (polygon).
+- Each candidate is scored by **significance**, **geographic relevance**, and **source reliability**, then filtered by adaptive density profiles (`rural`, `urban`, `highway`, `pedestrian`).
+- Output separates **collectible_marker** vs **regional_narration** candidates and captures source references plus licenses.
+- Duplicate checks run against existing Miles places (stable ids, source refs, and name+distance matching), preserving existing ids/coordinates/progress.
+- The report distinguishes **source failure** from **successful zero-result searches** per source (`bySource.<source>.status` = `failed|ok`) and marks target/report coverage status as incomplete when any source fails.
+- Default behavior is dry-run reporting only; `--apply` writes an unpublished draft library file in `state/`, and refuses to apply if any source failed unless explicitly overridden with `--allow-partial-sources`.

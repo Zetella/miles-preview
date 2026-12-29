@@ -4,8 +4,9 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
-from miles_content import jobs, legacy, publish, schema
+from miles_content import discovery, jobs, legacy, publish, schema
 from miles_content.audio_keys import GEMINI_PROFILE, NEURAL2_PROFILE, cache_key
 from miles_content.budget import Budget, BudgetError, usd_to_micro
 from miles_content.config import load_config
@@ -190,6 +191,262 @@ class JobTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             DisabledProvider(self.config["pricing"]).synthesize(GEMINI_PROFILE, "hi")
         self.assertGreater(DisabledProvider(self.config["pricing"]).estimate_micro_usd(NEURAL2_PROFILE, "hello"), 0)
+
+
+class DiscoveryTests(unittest.TestCase):
+    class _StaticSource(discovery.DiscoverySource):
+        source_name = "static"
+
+        def __init__(self, rows):
+            self.rows = rows
+
+        def discover(self, bbox, limit):
+            return self.rows[:limit]
+
+    class _FailingSource(discovery.DiscoverySource):
+        source_name = "failing"
+
+        def discover(self, bbox, limit):
+            raise RuntimeError("offline")
+
+    class _ZeroSource(discovery.DiscoverySource):
+        source_name = "zero"
+
+        def discover(self, bbox, limit):
+            return []
+
+    def _raw(self, source, source_id, name, lon, lat, category, significance=0.8, source_rel=0.9):
+        return discovery.RawDiscovery(
+            source=source,
+            source_id=source_id,
+            name=name,
+            lon=lon,
+            lat=lat,
+            category=category,
+            tags={},
+            source_reliability=source_rel,
+            significance_hint=significance,
+            refs=[{
+                "type": source if source in schema.SOURCE_TYPES else "generated",
+                "ref": source_id,
+                "url": f"https://example.test/{source}/{source_id}",
+                "license": "test-license",
+                "attribution": "test-source",
+                "retrievedAt": "2026-01-01T00:00:00+00:00",
+            }],
+        )
+
+    def test_discovery_dry_run_classifies_density_and_duplicates(self):
+        config = {
+            "name": "test",
+            "apiPolicy": {"minIntervalSeconds": {"openstreetmap": 0, "wikidata": 0, "wikipedia": 0}},
+            "classification": {
+                "categoryWeights": discovery._default_category_weights(),
+                "sourceReliability": {"openstreetmap": 0.9, "wikidata": 0.85, "wikipedia": 0.65},
+                "regionalCategories": ["nature_area", "landmark"],
+            },
+            "densityProfiles": discovery._default_density_profiles(),
+            "limits": {"perSource": 20, "maxDiscoveriesPerTarget": 10, "duplicateDistanceMiles": 0.08, "minSignificance": 0.5},
+            "targets": [{
+                "id": "bbox-target",
+                "mode": "area",
+                "journeyKind": "local",
+                "bbox": [-84.5, 32.7, -84.1, 33.0],
+                "environment": "urban",
+            }],
+        }
+        source = self._StaticSource([
+            self._raw("openstreetmap", "n-1", "Known Fort", -84.30, 32.86, "historic_site"),
+            self._raw("wikidata", "q-2", "New Museum", -84.32, 32.90, "cultural_attraction"),
+            self._raw("openstreetmap", "n-3", "River Greenway", -84.21, 32.95, "nature_area"),
+            self._raw("openstreetmap", "n-4", "Low Rank", -84.33, 32.91, "landmark", significance=0.2),
+        ])
+        lib = copy.deepcopy(LIB)
+        lib["places"].append({
+            "id": "legacy-known-fort",
+            "kind": "marker",
+            "name": "Known Fort",
+            "location": [-84.3002, 32.8601],
+            "validation": {"status": "human_approved"},
+            "publication": {"status": "published"},
+            "sources": [],
+        })
+        report = discovery.discover_candidates(lib, config, dry_run=True, providers=[source])
+        self.assertTrue(report["dryRun"])
+        self.assertEqual(len(report["results"]), 1)
+        self.assertEqual(report["results"][0]["selected"], 2)
+        self.assertEqual(report["results"][0]["duplicates"], 1)
+        kinds = {p["attributes"]["discovery"]["candidateKind"] for p in report["proposedPlaces"]}
+        self.assertIn("collectible_marker", kinds)
+        self.assertIn("regional_narration", kinds)
+        self.assertTrue(all(p["publication"]["status"] == "draft" for p in report["proposedPlaces"]))
+
+    def test_discovery_supports_corridor_and_walking_boundary(self):
+        config = {
+            "name": "test-geometry",
+            "apiPolicy": {"minIntervalSeconds": {"openstreetmap": 0, "wikidata": 0, "wikipedia": 0}},
+            "classification": {
+                "categoryWeights": discovery._default_category_weights(),
+                "sourceReliability": {"openstreetmap": 0.9},
+                "regionalCategories": ["nature_area"],
+            },
+            "densityProfiles": discovery._default_density_profiles(),
+            "limits": {"perSource": 20, "maxDiscoveriesPerTarget": 20, "duplicateDistanceMiles": 0.05, "minSignificance": 0.4},
+            "targets": [
+                {
+                    "id": "corridor",
+                    "mode": "highway_corridor",
+                    "journeyKind": "highway",
+                    "bufferMiles": 1.0,
+                    "polyline": [[-84.4, 32.8], [-84.2, 32.8]],
+                },
+                {
+                    "id": "walk",
+                    "mode": "walking_tour",
+                    "journeyKind": "walking",
+                    "polygon": [[-84.34, 32.88], [-84.32, 32.88], [-84.32, 32.90], [-84.34, 32.90]],
+                },
+            ],
+        }
+        source = self._StaticSource([
+            self._raw("openstreetmap", "n-1", "Corridor Rest", -84.3, 32.805, "roadside_stop"),
+            self._raw("openstreetmap", "n-2", "Outside Corridor", -84.3, 32.85, "roadside_stop"),
+            self._raw("openstreetmap", "n-3", "Walk Museum", -84.33, 32.89, "cultural_attraction"),
+            self._raw("openstreetmap", "n-4", "Outside Walk", -84.30, 32.91, "cultural_attraction"),
+        ])
+        report = discovery.discover_candidates(copy.deepcopy(LIB), config, dry_run=True, providers=[source])
+        by_target = {row["targetId"]: row for row in report["results"]}
+        self.assertEqual(by_target["corridor"]["selected"], 1)
+        self.assertEqual(by_target["walk"]["selected"], 1)
+
+    def test_merge_discoveries_preserves_existing_ids_and_coordinates(self):
+        lib = copy.deepcopy(LIB)
+        config = {
+            "name": "merge",
+            "apiPolicy": {"minIntervalSeconds": {"openstreetmap": 0, "wikidata": 0, "wikipedia": 0}},
+            "classification": {
+                "categoryWeights": discovery._default_category_weights(),
+                "sourceReliability": {"openstreetmap": 0.9},
+                "regionalCategories": ["nature_area"],
+            },
+            "densityProfiles": discovery._default_density_profiles(),
+            "limits": {"perSource": 10, "maxDiscoveriesPerTarget": 10, "duplicateDistanceMiles": 0.05, "minSignificance": 0.4},
+            "targets": [{
+                "id": "merge-area",
+                "mode": "area",
+                "journeyKind": "local",
+                "bbox": [-84.4, 32.8, -84.2, 33.0],
+            }],
+        }
+        source = self._StaticSource([self._raw("openstreetmap", "n-500", "Merge Candidate", -84.24, 32.88, "historic_site")])
+        report = discovery.discover_candidates(lib, config, dry_run=True, providers=[source])
+        original_place = next(p for p in lib["places"] if p["id"] == "sta-fort")
+        merged = discovery.merge_discoveries_as_drafts(lib, report)
+        merged_place = next(p for p in merged["places"] if p["id"] == "sta-fort")
+        self.assertEqual(original_place["location"], merged_place["location"])
+        self.assertEqual(len(merged["places"]), len(lib["places"]) + 1)
+        self.assertIn("openstreetmap-n-500", {p["id"] for p in merged["places"]})
+
+    def test_discovery_source_failure_is_reported_not_crashing(self):
+        config = {
+            "name": "failure",
+            "apiPolicy": {"minIntervalSeconds": {"openstreetmap": 0, "wikidata": 0, "wikipedia": 0}},
+            "classification": {
+                "categoryWeights": discovery._default_category_weights(),
+                "sourceReliability": {"openstreetmap": 0.9},
+                "regionalCategories": ["nature_area"],
+            },
+            "densityProfiles": discovery._default_density_profiles(),
+            "limits": {"perSource": 10, "maxDiscoveriesPerTarget": 10, "duplicateDistanceMiles": 0.05, "minSignificance": 0.4},
+            "targets": [{
+                "id": "failure-area",
+                "mode": "area",
+                "journeyKind": "local",
+                "bbox": [-84.4, 32.8, -84.2, 33.0],
+            }],
+        }
+        source = self._StaticSource([self._raw("openstreetmap", "n-1", "Candidate", -84.24, 32.88, "historic_site")])
+        report = discovery.discover_candidates(copy.deepcopy(LIB), config, dry_run=True,
+                                               providers=[source, self._FailingSource()])
+        self.assertEqual(len(report["proposedPlaces"]), 1)
+        self.assertEqual(len(report["sourceErrors"]), 1)
+        self.assertEqual(report["sourceErrors"][0]["source"], "failing")
+        target = report["results"][0]
+        self.assertEqual(target["coverage"]["status"], "incomplete_due_to_source_errors")
+        self.assertEqual(target["bySource"]["failing"]["status"], "failed")
+
+    def test_source_failure_is_distinct_from_zero_results(self):
+        config = {
+            "name": "zero-vs-failure",
+            "classification": {
+                "categoryWeights": discovery._default_category_weights(),
+                "sourceReliability": {"openstreetmap": 0.9},
+                "regionalCategories": ["nature_area"],
+            },
+            "densityProfiles": discovery._default_density_profiles(),
+            "limits": {"perSource": 10, "maxDiscoveriesPerTarget": 10, "duplicateDistanceMiles": 0.05, "minSignificance": 0.4},
+            "targets": [{
+                "id": "test-area",
+                "mode": "area",
+                "journeyKind": "local",
+                "bbox": [-84.4, 32.8, -84.2, 33.0],
+            }],
+        }
+        source = self._StaticSource([self._raw("openstreetmap", "n-10", "Candidate", -84.24, 32.88, "historic_site")])
+        report = discovery.discover_candidates(copy.deepcopy(LIB), config, dry_run=True,
+                                               providers=[source, self._ZeroSource(), self._FailingSource()])
+        target = report["results"][0]
+        self.assertEqual(target["bySource"]["zero"]["status"], "ok")
+        self.assertEqual(target["bySource"]["zero"]["count"], 0)
+        self.assertEqual(target["bySource"]["failing"]["status"], "failed")
+        self.assertEqual(report["coverage"]["status"], "incomplete_due_to_source_errors")
+
+    def test_request_client_retries_and_uses_cache(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        client = discovery.RequestClient(
+            source_name="test",
+            min_interval_seconds=0,
+            timeout_seconds=1,
+            max_retries=2,
+            retry_backoff_seconds=0,
+            cache_dir=tmp.name,
+            cache_ttl_seconds=60,
+        )
+        responses = [
+            RuntimeError("temporary"),
+            json.dumps({"ok": True}).encode("utf-8"),
+        ]
+
+        class _Resp:
+            def __init__(self, data):
+                self.data = data
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc_val, exc_tb):
+                return False
+
+            def read(self):
+                return self.data
+
+        def _fake_urlopen(request, timeout):
+            item = responses.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return _Resp(item)
+
+        with mock.patch("urllib.request.urlopen", side_effect=_fake_urlopen) as patched:
+            payload, attempts, cached = client.request_json("https://example.test/data")
+            self.assertEqual(payload["ok"], True)
+            self.assertEqual(attempts, 2)
+            self.assertFalse(cached)
+            payload2, attempts2, cached2 = client.request_json("https://example.test/data")
+            self.assertEqual(payload2["ok"], True)
+            self.assertEqual(attempts2, 0)
+            self.assertTrue(cached2)
+            self.assertEqual(patched.call_count, 2)
 
 
 if __name__ == "__main__":

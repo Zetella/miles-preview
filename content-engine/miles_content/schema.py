@@ -15,8 +15,8 @@ EXPERIENCES = ("explore", "imagine", "create")
 JOURNEY_KINDS = ("highway", "local", "walking")
 PLACE_KINDS = ("marker", "area", "gate", "corridor")
 LOCATED_KINDS = ("marker",)  # other kinds may be placeless until the app/engine resolves them
-SOURCE_TYPES = ("curated", "wikipedia", "nrhp", "gnis", "nps", "state_encyclopedia",
-                "historical_society", "generated", "user")
+SOURCE_TYPES = ("curated", "wikipedia", "wikidata", "openstreetmap", "nrhp", "gnis", "nps",
+                "state_encyclopedia", "historical_society", "generated", "user")
 VALIDATION_STATUSES = ("unvalidated", "auto_passed", "flagged", "human_approved", "rejected")
 PUBLICATION_STATUSES = ("draft", "staged", "published", "withdrawn")
 AUDIO_STATUSES = ("planned", "queued", "generating", "ready", "failed", "retired")
