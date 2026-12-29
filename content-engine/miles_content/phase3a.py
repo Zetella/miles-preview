@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import urllib.parse
 import urllib.request
@@ -15,7 +16,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, Protocol, Sequence
 
-from . import schema
+from . import schema, editorial
+from .story_research import StoryResearchSource, NPSStorySource
 from .publish import atomic_write
 from .jobs import JobStore
 
@@ -525,6 +527,7 @@ def assessment_cache_key(request: dict, provider_id: str) -> str:
         "placeId": request["place"]["id"],
         "researchStatus": request["research"].get("sufficiencyStatus"),
         "researchDepth": request["researchDepth"]["depth"],
+        **({"evidence": [(f.get("claimId"), f.get("statement"), f.get("referenceIndexes")) for f in request["research"].get("facts", [])]} if "3c2" in provider_id else {}),
         "name": request["place"].get("name"),
         "category": ((request["place"].get("attributes") or {}).get("discovery") or {}).get("category"),
     }, sort_keys=True)
@@ -556,17 +559,19 @@ def _merge_research_packets(base: dict, extra: dict) -> dict:
     references = list(base.get("references", []))
     facts = list(base.get("facts", []))
     errors = list(base.get("errors", []))
-    existing_refs = {(r.get("type"), r.get("ref"), r.get("url")) for r in references}
-    for ref in extra.get("references", []):
+    existing_refs = {(r.get("type"), r.get("ref"), r.get("url")): i for i, r in enumerate(references)}
+    remap = {}
+    for i, ref in enumerate(extra.get("references", [])):
         key = (ref.get("type"), ref.get("ref"), ref.get("url"))
         if key not in existing_refs:
-            existing_refs.add(key)
+            existing_refs[key] = len(references)
             references.append(ref)
+        remap[i] = existing_refs[key]
     existing_fact_ids = {f.get("claimId") for f in facts}
     for fact in extra.get("facts", []):
         if fact.get("claimId") in existing_fact_ids:
             continue
-        facts.append(fact)
+        facts.append({**fact, "referenceIndexes": [remap[i] for i in fact.get("referenceIndexes", []) if i in remap]})
         existing_fact_ids.add(fact.get("claimId"))
     errors.extend(extra.get("errors", []))
     merged["references"] = references
@@ -587,6 +592,13 @@ def run_research(place: dict, sources: Sequence[ResearchSource], cache: Research
             satisfied=cache.load(cache_key) is not None,
         )
     cached = cache.load(cache_key)
+    if cached is not None and depth == editorial.VERSION and cached.get("errors"):
+        try:
+            age = (datetime.now(timezone.utc) - datetime.fromisoformat(cached["cachedAt"])).total_seconds()
+        except (KeyError, ValueError, TypeError):
+            age = 3601
+        if age >= 3600:
+            cached = None
     if cached is not None:
         cached["cacheHit"] = True
         return cached
@@ -595,7 +607,7 @@ def run_research(place: dict, sources: Sequence[ResearchSource], cache: Research
     for source in sources:
         try:
             packet = source.collect(place)
-            retrieval.append({"source": source.source_name, "status": "ok", "facts": len(packet.get("facts", []))})
+            retrieval.append({"source": source.source_name, "status": ("partial" if packet.get("facts") else "failed") if packet.get("errors") else "ok", "facts": len(packet.get("facts", []))})
         except Exception as error:  # noqa: BLE001
             packet = {"references": [], "facts": [], "errors": [str(error)]}
             retrieval.append({"source": source.source_name, "status": "failed", "error": str(error), "facts": 0})
@@ -606,8 +618,8 @@ def run_research(place: dict, sources: Sequence[ResearchSource], cache: Research
             facts.append({**fact, "referenceIndexes": indexes})
         errors.extend(packet.get("errors", []))
     conflicts = detect_conflicting_facts(facts)
-    successful_sources = sum(1 for row in retrieval if row["status"] == "ok")
-    failed_sources = sum(1 for row in retrieval if row["status"] == "failed")
+    successful_sources = sum(1 for row in retrieval if row["status"] in ("ok", "partial"))
+    failed_sources = sum(1 for row in retrieval if row["status"] in ("failed", "partial"))
     retrieval_status = "complete" if failed_sources == 0 else ("partial" if successful_sources else "failed")
     depth_stats = _research_depth({"references": references, "facts": facts, "conflicts": conflicts})
     sufficiency_status = "ok"
@@ -847,6 +859,7 @@ class Phase3AResult:
     storytelling_angles: list[str]
     research_depth: dict
     assessment_method: str
+    editorial_research: Optional[dict] = None
 
 
 def run_phase3a_for_place(place: dict, *, config: dict, cache: ResearchCache, review_queue: ReviewQueue,
@@ -854,20 +867,39 @@ def run_phase3a_for_place(place: dict, *, config: dict, cache: ResearchCache, re
                           sources: Optional[Sequence[ResearchSource]] = None, popularity_score: float = 0.0,
                           repeat_journey: bool = False, preferred_duration: Optional[str] = None,
                           assessment_provider: Optional[StoryAssessmentProvider] = None,
-                          assessment_cache: Optional[AssessmentCache] = None) -> Phase3AResult:
+                          assessment_cache: Optional[AssessmentCache] = None, recent_narrations=None) -> Phase3AResult:
     assessment_provider = assessment_provider or MockStoryAssessmentProvider()
     assessment_cache = assessment_cache or AssessmentCache(cache.directory.parent / "assessment-cache")
-    sources = list(sources or [PlaceMetadataResearchSource(), WikidataResearchSource(), WikipediaSummaryResearchSource()])
-    research = run_research(place, sources, cache, jobs=jobs, depth="base")
-    research, deepening = maybe_deepen_research(place, research, cache, jobs=jobs)
-    assessments = evaluate_storytelling_batch(
-        [place], {place["id"]: research},
-        provider=assessment_provider,
-        cache=assessment_cache,
-        config=config,
-        jobs=jobs,
-    )
-    assessment = assessments[place["id"]]
+    use_editorial = editorial.enabled(config)
+    if sources is None:
+        sources = [StoryResearchSource()] if use_editorial else [
+            PlaceMetadataResearchSource(), WikidataResearchSource(), WikipediaSummaryResearchSource()]
+        if use_editorial and os.environ.get("NPS_API_KEY"):
+            sources.append(NPSStorySource(os.environ["NPS_API_KEY"]))
+    sources = list(sources)
+    research = run_research(place, sources, cache, jobs=jobs, depth=editorial.VERSION if use_editorial else "base")
+    if use_editorial:
+        story_facts = editorial.concrete_facts(research)
+        research = {**research, "facts": story_facts, "sufficiencyStatus":
+                    "conflicting_evidence" if research.get("conflicts") else
+                    "ok" if len(story_facts) >= 2 else "insufficient_evidence"}
+        research["researchDepth"] = _research_depth(research)
+        deepening = "bounded_identity_checked_research"
+    else:
+        research, deepening = maybe_deepen_research(place, research, cache, jobs=jobs)
+    if use_editorial and research["sufficiencyStatus"] != "ok":
+        assessment = MockStoryAssessmentProvider().assess_batch([{
+            "place": place, "research": research, "researchDepth": research["researchDepth"],
+            "geographicSuitabilityImagine": _imagine_geo_suitability(place)}])[0]
+        assessment["explore"] = {"outcome": "needs_review" if research.get("errors") or research.get("conflicts") else "rejected",
+                                 "score": 0.0, "confidence": 0.8,
+                                 "reason": "Insufficient concrete, source-backed storytelling evidence; no paid narration requested."}
+        assessment["method"] = "editorial-evidence-gate"
+    else:
+        assessments = evaluate_storytelling_batch(
+            [place], {place["id"]: research}, provider=assessment_provider,
+            cache=assessment_cache, config=config, jobs=jobs)
+        assessment = assessments[place["id"]]
     qualification = {
         "explore": assessment["explore"],
         "imagine": assessment["imagine"],
@@ -882,17 +914,18 @@ def run_phase3a_for_place(place: dict, *, config: dict, cache: ResearchCache, re
         raise PermissionError("Paid narration providers are disabled by safety.allowPaidCalls=false")
     narrations = []
     if qualification["explore"]["outcome"] == "accepted":
-        for duration in build_generation_plan(
-            popularity_score=popularity_score,
-            repeat_journey=repeat_journey,
-            preferred_duration=preferred_duration,
-        ):
+        plan = [editorial.explore_duration(story_facts)] if use_editorial else build_generation_plan(
+            popularity_score=popularity_score, repeat_journey=repeat_journey,
+            preferred_duration=preferred_duration)
+        for duration in plan:
             request = {
                 "place": place,
                 "duration": duration,
-                "selectedFacts": select_facts_for_narration(research),
+                "selectedFacts": story_facts if use_editorial else select_facts_for_narration(research),
                 "travelContextAllowed": _supports_travel_context(place),
             }
+            if use_editorial:
+                request.update(editorial=True, editorialContext=editorial.recent_context(recent_narrations or []))
             if jobs is not None:
                 key = hashlib.sha256(json.dumps({
                     "provider": provider.provider_id,
@@ -906,8 +939,14 @@ def run_phase3a_for_place(place: dict, *, config: dict, cache: ResearchCache, re
                     {"placeId": place["id"], "duration": duration, "provider": provider.provider_id},
                     estimate_micro=0,
                 )
-            generated = provider.generate(request)
+            if use_editorial:
+                generated, quality = editorial.generate_reviewed(provider, request, "explore", config)
+            else:
+                generated, quality = provider.generate(request), None
             validation = validate_narration(generated, research)
+            if quality and not quality["accepted"]:
+                validation["status"] = "flagged"
+                validation["checks"] = list(dict.fromkeys(validation["checks"] + quality["issues"]))
             narration = {
                 "id": _narration_id(place["id"], duration, generation_mode, len(narrations)),
                 "placeId": place["id"],
@@ -933,6 +972,14 @@ def run_phase3a_for_place(place: dict, *, config: dict, cache: ResearchCache, re
                 },
                 "publication": {"status": "draft", "revision": None, "publishedAt": None},
             }
+            if use_editorial:
+                narration["id"] += ":3c2"
+                narration["variant"]["edition"] = editorial.VERSION
+                narration["editorial"] = quality
+                indexes = {i for f in story_facts for i in f.get("referenceIndexes", [])}
+                for i in sorted(indexes):
+                    ref = research["references"][i]
+                    narration["sources"].append({k: ref[k] for k in ("type", "ref", "url", "license", "attribution", "retrievedAt") if ref.get(k) is not None})
             narrations.append(narration)
             if validation["status"] != "auto_passed":
                 review_queue.enqueue({
@@ -946,6 +993,12 @@ def run_phase3a_for_place(place: dict, *, config: dict, cache: ResearchCache, re
                 })
 
     review_needed, review_reasons = _needs_review(qualification, research, place)
+    if use_editorial:
+        if research.get("errors") and research["sufficiencyStatus"] != "ok":
+            review_reasons.append("story_research_incomplete")
+        if any(n["validation"]["status"] == "flagged" for n in narrations):
+            review_reasons.append("editorial_quality_gate")
+        review_needed = bool(review_reasons)
     if review_needed:
         review_queue.enqueue({
             "id": f"review:place:{place['id']}",
@@ -966,6 +1019,9 @@ def run_phase3a_for_place(place: dict, *, config: dict, cache: ResearchCache, re
         storytelling_angles=qualification.get("angles", []),
         research_depth=research.get("researchDepth", {}),
         assessment_method=qualification.get("assessmentMethod", "unknown"),
+        editorial_research={"facts": story_facts, "references": research["references"], "errors": research.get("errors", []),
+                            "retrievalStatus": research.get("retrievalStatus"), "qualityPolicy": editorial.VERSION,
+                            "reason": qualification["explore"].get("reason")} if use_editorial else None,
     )
 
 
