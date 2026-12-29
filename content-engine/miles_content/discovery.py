@@ -230,7 +230,8 @@ class OverpassSource(DiscoverySource):
 
     def __init__(self, *, min_interval_seconds: float = 1.2, timeout_seconds: int = 45,
                  max_retries: int = 2, retry_backoff_seconds: float = 0.6,
-                 cache_dir: str | None = None, cache_ttl_seconds: int = 1800):
+                 cache_dir: str | None = None, cache_ttl_seconds: int = 1800, include_destinations: bool = False):
+        self.include_destinations = include_destinations
         self.client = RequestClient(
             source_name=self.source_name,
             min_interval_seconds=min_interval_seconds,
@@ -244,9 +245,13 @@ class OverpassSource(DiscoverySource):
 
     def discover(self, bbox: tuple[float, float, float, float], limit: int) -> list[RawDiscovery]:
         south, west, north, east = bbox[1], bbox[0], bbox[3], bbox[2]
+        destinations = f'''node["name"]["place"~"^(city|town|village)$"]({south},{west},{north},{east});
+  way["name"]["boundary"="protected_area"]({south},{west},{north},{east});
+  relation["name"]["boundary"~"^(protected_area|national_park)$"]({south},{west},{north},{east});''' if self.include_destinations else ""
         query = f"""
 [out:json][timeout:30];
 (
+  {destinations}
   node["name"]["tourism"]({south},{west},{north},{east});
   way["name"]["tourism"]({south},{west},{north},{east});
   relation["name"]["tourism"]({south},{west},{north},{east});
@@ -552,7 +557,7 @@ def _classify_category(tags: dict) -> str:
         return "historic_site"
     if tourism in {"museum", "gallery", "attraction", "artwork"} or amenity in {"museum", "theatre", "arts_centre"}:
         return "cultural_attraction"
-    if natural or leisure in {"park", "nature_reserve"} or tourism in {"viewpoint"}:
+    if natural or leisure in {"park", "nature_reserve"} or tourism in {"viewpoint"} or tags.get("boundary") in {"protected_area", "national_park"}:
         return "natural_attraction"
     if tourism in {"yes"} and building in {"church", "cathedral", "castle", "tower"}:
         return "distinctive_architecture"
@@ -562,7 +567,7 @@ def _classify_category(tags: dict) -> str:
         return "geographic_feature"
     if tags.get("highway") == "rest_area" or amenity in {"fuel"}:
         return "roadside_stop"
-    if amenity in {"library", "townhall", "community_centre"}:
+    if amenity in {"library", "townhall", "community_centre"} or place in {"city", "town", "village"}:
         return "civic_landmark"
     if amenity in {"school", "college", "university"} or landuse == "education":
         return "ordinary_school"
@@ -591,8 +596,10 @@ def _significance_from_tags(tags: dict) -> float:
         score += 0.07
     if tags.get("amenity") == "monument":
         score += 0.07
-    if tags.get("natural") or tags.get("leisure") in {"park", "nature_reserve"}:
+    if tags.get("natural") or tags.get("leisure") in {"park", "nature_reserve"} or tags.get("boundary") in {"protected_area", "national_park"}:
         score += 0.05
+    if tags.get("place") in {"city", "town", "village"}:
+        score += 0.07
     population = tags.get("population")
     if population:
         try:
@@ -766,7 +773,7 @@ def _candidate_kind(item: RawDiscovery, regional_categories: list[str]) -> str:
     place_type = item.tags.get("place")
     if item.category in {"administrative_organization", "ordinary_school", "radio_station", "utility_structure"}:
         return "regional_narration"
-    if place_type in {"county", "state", "region"}:
+    if place_type in {"county", "state", "region", "city", "town", "village"}:
         return "regional_narration"
     return "collectible_marker"
 
@@ -903,7 +910,7 @@ def _adaptive_limits(target: dict, environment: str, density_profiles: dict, har
 
 
 def discover_candidates(library: dict, config: dict, *, dry_run: bool = True,
-                        providers: Optional[list[DiscoverySource]] = None) -> dict:
+                        providers: Optional[list[DiscoverySource]] = None, progress=None) -> dict:
     config = json.loads(json.dumps(config))
     config.setdefault("apiPolicy", {})
     config["apiPolicy"].setdefault("minIntervalSeconds", {"openstreetmap": 1.2, "wikidata": 1.2, "wikipedia": 1.0})
@@ -922,6 +929,7 @@ def discover_candidates(library: dict, config: dict, *, dry_run: bool = True,
             retry_backoff_seconds=retry_cfg.get("backoffSeconds", 0.6),
             cache_dir=cache_dir,
             cache_ttl_seconds=cache_cfg.get("ttlSeconds", 1800),
+            include_destinations=bool(config.get("includeHighwayDestinations", False)),
         ),
         WikidataSource(
             min_interval_seconds=config["apiPolicy"]["minIntervalSeconds"]["wikidata"],
@@ -959,7 +967,9 @@ def discover_candidates(library: dict, config: dict, *, dry_run: bool = True,
 
     existing_places = [p for p in library["places"] if p.get("publication", {}).get("status") != "withdrawn"]
     winners = []
-    for target in config.get("targets", []):
+    for index, target in enumerate(config.get("targets", []), 1):
+        if progress:
+            progress(f"Discovery section {index}/{len(config['targets'])}: {target['id']}")
         bbox = _target_bbox(target)
         raw: list[RawDiscovery] = []
         target_duplicates = 0
@@ -1109,3 +1119,4 @@ def merge_discoveries_as_drafts(library: dict, report: dict) -> dict:
         merged["places"].append(place)
         existing_ids.add(place["id"])
     return merged
+
