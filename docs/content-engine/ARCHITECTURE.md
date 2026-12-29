@@ -203,3 +203,21 @@ Runtime state (`content-engine/state/`) is git-ignored.
 - Pricing references:
   - Developer API: `https://aistudio.google.com/docs/pricing`
   - Google Cloud model pricing: `https://cloud.google.com/model-garden/pricing`
+
+
+### Phase 3C.1: Gemini recovery
+
+Each structured call has a stable logical digest (model, prompt, schema,
+temperature and thinking configuration) and a unique reservation attempt ID.
+The locked ledger records the settlement and successful structured payload
+together; retries cannot reuse an existing attempt ID, and concurrent open
+attempts on the same logical request are refused. Per-pilot attempt accounting
+persists across restarts. Missing usage uses a reserved estimate; uncertain
+transport or billing outcomes block repeated calls until reconciliation.
+Model-specific thinking and output ceilings are configurable independently.
+
+The CLI saves completed place records and a consistent world-memory snapshot
+after each location, and resumes the same input/model/world plan using those
+checkpoints. Draft pilot lore is isolated from the shared world store. The
+pipeline still requires both paid authorization gates, and the deterministic
+factual and lore checks remain downstream of structured response validation.

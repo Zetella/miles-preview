@@ -49,3 +49,11 @@
 19. **Low-priority institutional defaults.** Ordinary schools, administrative organizations, radio stations, utility structures and cemeteries start with reduced priority unless additional significance evidence appears.
 20. **World memory store is local JSON state.** Current Phase 3B persistence is file-backed under `content-engine/state/`; moving to a hosted transactional store is deferred with the same world/version and cache-key semantics.
 21. **Gemini model and pricing drift is external.** Model IDs and token pricing are configurable in `engine.config.json` and must be refreshed against official docs before live pilots.
+
+
+- **Phase 3C.1:** Billing and response acceptance are separate decisions.
+  Charge received usage even if parsing or content validation fails. Explicit
+  request rejection releases the attempt; uncertain delivery is conservatively
+  estimated and held against future duplicate execution. Persist response and
+  settlement together, preserve ledger history, bound retries, and checkpoint
+  draft pilot results rather than modifying production content.

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Optional, Protocol, Sequence
 
 from . import schema
+from .publish import atomic_write
 from .jobs import JobStore
 
 QUALIFICATION_OUTCOMES = ("accepted", "rejected", "needs_review")
@@ -477,7 +478,7 @@ class ReviewQueue:
         if key and any(existing.get("dedupeKey") == key for existing in queue["items"]):
             return
         queue["items"].append(item)
-        self.path.write_text(json.dumps(queue, indent=2) + "\n", encoding="utf-8")
+        atomic_write(self.path, (json.dumps(queue, indent=2) + "\n").encode("utf-8"))
 
 
 class JsonCache:
@@ -495,7 +496,7 @@ class JsonCache:
         return json.loads(path.read_text("utf-8"))
 
     def save(self, cache_key: str, payload: dict):
-        self._path(cache_key).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        atomic_write(self._path(cache_key), (json.dumps(payload, indent=2) + "\n").encode("utf-8"))
 
 
 class ResearchCache(JsonCache):
@@ -1056,4 +1057,5 @@ def apply_phase3a_result_to_place(place: dict, result: Phase3AResult):
     attrs["phase3aResearchStatus"] = result.research_status
     attrs["phase3aAngles"] = list(result.storytelling_angles)
     attrs["phase3aResearchDepth"] = result.research_depth
+
 

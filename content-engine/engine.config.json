@@ -10,7 +10,11 @@
     "dailyCapUsd": 2,
     "perJobCapUsd": 0.5,
     "onDemandReserveFraction": 0.15,
-    "softAlertFractions": [0.5, 0.8, 0.95]
+    "softAlertFractions": [
+      0.5,
+      0.8,
+      0.95
+    ]
   },
   "pricing": {
     "neural2UsdPerMillionChars": 16,
@@ -44,6 +48,25 @@
         "gemini-2.5-pro": {
           "inputUsdPerMillionTokens": 2.5,
           "outputUsdPerMillionTokens": 15.0
+        }
+      },
+      "outputTokensByTask": {
+        "assessment": 3072,
+        "exploreNarration": 4096,
+        "imagineWorldbuilding": 4096,
+        "worldConsistency": 2048,
+        "imagineNarration": 3072
+      },
+      "maxAttempts": 2,
+      "thinkingByModel": {
+        "gemini-2.5-flash": {
+          "thinkingBudget": 256
+        },
+        "gemini-2.5-pro": {
+          "thinkingBudget": 1024
+        },
+        "gemini-3.8-flash": {
+          "thinkingLevel": "LOW"
         }
       }
     },

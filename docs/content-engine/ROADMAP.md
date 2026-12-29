@@ -13,3 +13,9 @@
 | 6 | Autonomous prioritization and predictive generation from demand signals; adaptive density targets per journey kind | Spend stays within cap over a simulated month |
 | 7 | Mobile dashboard, exception queue, approvals, alerts | Operator can pause, resume and approve from a phone |
 | 8 | Hosted scheduler/worker, secrets, monitoring; then APK packaging | Separate approval required |
+
+
+- Phase 3C.1 — provider recovery, paid-attempt accounting, bounded retry,
+  output/thinking configuration and resumable pilot implemented. Offline
+  regression coverage added; authorized real Gemini pilot validation remains
+  outstanding before automated premium audio integration.

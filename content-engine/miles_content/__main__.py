@@ -5,13 +5,15 @@ Default behavior is offline/mock. Paid provider calls require explicit runtime a
 
 import argparse
 import copy
+import hashlib
+import fcntl
 import json
 import os
 import sys
 from pathlib import Path
 
 from . import discovery, jobs as jobs_module, legacy, phase3a, phase3b, publish as publish_module, schema
-from .budget import Budget, MICRO
+from .budget import Budget, BudgetError, MICRO
 from .config import load_config
 from .phase3c_provider import (
     GeminiExploreNarrationProvider,
@@ -38,7 +40,7 @@ def _require_live_provider_args(args):
         raise ValueError("provider=gemini requires --authorize-paid-generation.")
 
 
-def _gemini_components(config: dict, *, stage_name: str, authorize_paid_generation: bool):
+def _gemini_components(config: dict, *, stage_name: str, authorize_paid_generation: bool, request_scope=None, progress=None):
     gemini_cfg = ((config.get("phase3c") or {}).get("gemini") or {})
     models = gemini_cfg.get("models") or {}
     api_base_url = gemini_cfg.get("apiBaseUrl") or "https://generativelanguage.googleapis.com/v1beta"
@@ -47,12 +49,13 @@ def _gemini_components(config: dict, *, stage_name: str, authorize_paid_generati
     if not api_key:
         raise ValueError("GEMINI_API_KEY is required for Gemini provider.")
     budget = Budget(STATE / "budget.json", config)
-    client = GeminiStructuredClient(api_key=api_key, api_base_url=api_base_url, timeout_seconds=timeout_seconds)
+    client = GeminiStructuredClient(api_key=api_key, api_base_url=api_base_url, timeout_seconds=timeout_seconds,
+                                    thinking_by_model=gemini_cfg.get("thinkingByModel"))
     guard = GeminiPaidGuard(
         config=config,
         budget=budget,
         authorize_paid_generation=authorize_paid_generation,
-        stage_name=stage_name,
+        stage_name=stage_name, request_scope=request_scope, progress=progress,
     )
     return {
         "client": client,
@@ -80,7 +83,10 @@ def _estimate_phase3c_pilot_cost(config: dict, *, explore_count: int, imagine_co
     }
     rows = []
     total_micro = 0
+    output_defaults = {"assessment": 3072, "exploreNarration": 4096,
+                       "imagineWorldbuilding": 4096, "worldConsistency": 2048, "imagineNarration": 3072}
     for task_key, meta in assumptions.items():
+        meta["out"] = int((gemini_cfg.get("outputTokensByTask") or {}).get(task_key, output_defaults[task_key]))
         model = models.get(task_key) or models.get("assessment") or "gemini-2.5-flash"
         r = rates_for(model)
         per_request_usd = ((meta["in"] / 1_000_000.0) * float(r["inputUsdPerMillionTokens"])) + (
@@ -101,6 +107,7 @@ def _estimate_phase3c_pilot_cost(config: dict, *, explore_count: int, imagine_co
         "imagineCount": imagine_count,
         "lineItems": rows,
         "estimatedTotalUsd": round(total_micro / MICRO, 6),
+        "notes": "Planning estimate using initial output ceilings; retries require fresh reservations and may cost more.",
     }
 
 
@@ -424,6 +431,26 @@ def cmd_phase3b(args):
 
 
 def cmd_phase3c_pilot(args):
+    if not args.run_live:
+        return _run_phase3c_pilot(args)
+    STATE.mkdir(parents=True, exist_ok=True)
+    with (STATE / "phase3c-pilot.lock").open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("Another live pilot is running; wait for it to finish") from None
+        try:
+            return _run_phase3c_pilot(args)
+        except (BudgetError, PermissionError, ValueError, RuntimeError) as error:
+            message = str(error)
+            key = os.environ.get("GEMINI_API_KEY")
+            if key:
+                message = message.replace(key, "[redacted]")
+            print(f"Pilot stopped: {message}. Completed checkpoints retained; review any billing warning before retrying.", file=sys.stderr)
+            return 1
+
+
+def _run_phase3c_pilot(args):
     config = load_config()
     phase3a_report = json.loads(Path(args.phase3a_report).read_text("utf-8"))
     discovery_report = json.loads(Path(args.discovery_report).read_text("utf-8"))
@@ -449,6 +476,22 @@ def cmd_phase3c_pilot(args):
         _require_live_provider_args(args)
         if args.provider != "gemini":
             raise ValueError("--run-live currently supports --provider gemini only.")
+        if not config["safety"]["allowPaidCalls"]:
+            raise PermissionError("Paid calls are disabled in engine.config.json")
+        # Stable identity excludes transient timestamps and authorization flags.
+        identity = {"phase3a": results, "discovery": discovery_report.get("proposedPlaces", []),
+                    "explore": pilot["selectedExplorePlaceIds"], "imagine": pilot["selectedImaginePlaceIds"],
+                    "world": [args.world_id, args.world_name, args.world_archetype, args.world_version],
+                    "mode": args.narrative_mode, "gemini": config["phase3c"]["gemini"], "version": "3c.1"}
+        digest = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+        checkpoint_path = STATE / "phase3c-pilots" / (digest + ".json")
+        checkpoint = (json.loads(checkpoint_path.read_text("utf-8")) if checkpoint_path.exists()
+                      else {"explore": [], "imagine": [], "world": None})
+        def save_checkpoint():
+            publish_module.atomic_write(checkpoint_path, (json.dumps(checkpoint, indent=2) + "\n").encode())
+        def progress(message):
+            print(message, flush=True)
+        progress(f"Pilot checkpoint: {checkpoint_path}")
         lib = legacy.import_legacy(args.root)
         places = {p["id"]: p for p in lib["places"]}
         for place in discovery_report.get("proposedPlaces", []):
@@ -456,7 +499,7 @@ def cmd_phase3c_pilot(args):
         gemini = _gemini_components(
             config,
             stage_name="phase3c-pilot",
-            authorize_paid_generation=args.authorize_paid_generation,
+            authorize_paid_generation=args.authorize_paid_generation, request_scope=digest, progress=progress,
         )
         models = gemini["models"]
         narration_provider = GeminiExploreNarrationProvider(
@@ -469,7 +512,8 @@ def cmd_phase3c_pilot(args):
             guard=gemini["guard"],
             model=models.get("assessment") or "gemini-2.5-flash",
         )
-        explore_out = []
+        explore_out = checkpoint["explore"]
+        completed = {r["placeId"] for r in explore_out}
         research_cache = phase3a.ResearchCache(STATE / "research-cache")
         review_queue = phase3a.ReviewQueue(STATE / "review-queue.json")
         jobs = jobs_module.JobStore(STATE / "jobs.json")
@@ -477,6 +521,10 @@ def cmd_phase3c_pilot(args):
             pid = row["placeId"]
             place = places.get(pid)
             if not place:
+                continue
+            progress(f"Explore {len(explore_out)}/{len(explore_rows)} completed; {place.get('name', pid)}" +
+                     (" (checkpoint hit)" if pid in completed else ""))
+            if pid in completed:
                 continue
             result = phase3a.run_phase3a_for_place(
                 place,
@@ -495,10 +543,22 @@ def cmd_phase3c_pilot(args):
                 "imagineOutcome": result.qualification["imagine"]["outcome"],
                 "narrationDraftIds": [n["id"] for n in result.narrations],
                 "reviewReasons": result.review_reasons,
+                "narrationRecords": result.narrations,
             })
+            save_checkpoint()
 
         world_store = phase3b.WorldStore(STATE / "worlds")
-        world = world_store.get_or_create(args.world_id, archetype=args.world_archetype, name=args.world_name, version=args.world_version)
+        world = checkpoint["world"] or world_store.get_or_create(args.world_id, archetype=args.world_archetype, name=args.world_name, version=args.world_version)
+        if checkpoint["world"] is None:
+            checkpoint["world"] = copy.deepcopy(world)
+            save_checkpoint()
+        def save_imagine(rows, snapshot):
+            checkpoint["imagine"] = copy.deepcopy(rows)
+            checkpoint["world"] = copy.deepcopy(snapshot)
+            save_checkpoint()
+        def imagine_progress(place, done, total, cached):
+            progress(f"Imagine {done}/{total} completed; {place.get('name', place['id'])}" +
+                     (" (checkpoint hit)" if cached else ""))
         imagine_provider = GeminiImagineProvider(
             client=gemini["client"],
             guard=gemini["guard"],
@@ -506,6 +566,7 @@ def cmd_phase3c_pilot(args):
             narration_model=models.get("imagineNarration") or models.get("assessment") or "gemini-2.5-flash",
             consistency_model=models.get("worldConsistency") or models.get("assessment") or "gemini-2.5-flash",
         )
+        imagine_provider.provider_id += ":" + digest[:16]
         subset_report = {"results": imagine_rows}
         imagine_result = phase3b.run_phase3b_batch(
             phase3a_report=subset_report,
@@ -518,12 +579,19 @@ def cmd_phase3c_pilot(args):
             jobs=jobs,
             variant="standard",
             perspective="traveler",
-            narrative_mode=args.narrative_mode,
+            narrative_mode=args.narrative_mode, resume_results=checkpoint["imagine"],
+            on_result=save_imagine, on_place=imagine_progress,
         )
-        world_store.save(world)
+        # Keep pilot lore in its own draft checkpoint; do not overwrite shared world canon.
+        progress(f"Completed Explore {len(explore_out)}/{len(explore_rows)}, Imagine {len(imagine_result['results'])}/{len(imagine_rows)}")
         pilot["live"] = {
             "explore": explore_out,
             "imagine": imagine_result,
+            "operationStats": {"attemptsThisRun": gemini["guard"].request_count,
+                               "paidCheckpointHitsThisRun": gemini["guard"].cache_hits,
+                               "retriesThisRun": gemini["guard"].retries,
+                               "recordedMicroUsdThisRun": gemini["guard"].recorded_micro,
+                               "ledgerStatus": gemini["budget"].status()},
         }
 
     if args.out:
@@ -625,3 +693,4 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
+

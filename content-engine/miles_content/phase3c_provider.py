@@ -5,6 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import time
+import uuid
+import math
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -70,15 +73,72 @@ class GeminiUsage:
     output_tokens: int
 
 
+class GeminiResponseError(StructuredResponseError):
+    """A response was received: bill even when decoding failed."""
+    def __init__(self, message, *, usage=None, retryable=False):
+        super().__init__(message)
+        self.usage, self.retryable = usage, retryable
+
+
+class GeminiHTTPError(RuntimeError):
+    def __init__(self, status):
+        self.status = status
+        super().__init__(f"Gemini HTTP {status}" + (
+            ": check AI Studio prepaid credits" if status == 402 else
+            ": rate limited" if status == 429 else ": check model, credentials or service"))
+
+
+def _schema_check(value, spec):
+    types = {"OBJECT": dict, "ARRAY": list, "STRING": str, "BOOLEAN": bool,
+             "NUMBER": (int, float), "INTEGER": int}
+    kind = spec.get("type")
+    if kind in types and (not isinstance(value, types[kind]) or
+                          kind in ("NUMBER", "INTEGER") and isinstance(value, bool)):
+        raise StructuredResponseError("Gemini response has incorrect schema type")
+    if kind in ("NUMBER", "INTEGER") and not math.isfinite(value):
+        raise StructuredResponseError("Gemini response contains non-finite number")
+    if "enum" in spec and value not in spec["enum"]:
+        raise StructuredResponseError("Gemini response has invalid enum value")
+    if kind == "OBJECT":
+        if any(field not in value for field in spec.get("required", [])):
+            raise StructuredResponseError("Gemini response missing required field")
+        for field, child in spec.get("properties", {}).items():
+            if field in value:
+                _schema_check(value[field], child)
+    if kind == "ARRAY":
+        if not spec.get("minItems", 0) <= len(value) <= spec.get("maxItems", float("inf")):
+            raise StructuredResponseError("Gemini response has invalid array length")
+        for item in value:
+            _schema_check(item, spec.get("items", {}))
+
+
+def _usage(body):
+    meta = body.get("usageMetadata", {})
+    try:
+        # Thinking tokens are billed as output, including when no candidate text is returned.
+        incoming = int(meta["promptTokenCount"])
+        output = int(meta.get("candidatesTokenCount", 0)) + int(meta.get("thoughtsTokenCount", 0))
+        if "candidatesTokenCount" not in meta and "totalTokenCount" not in meta:
+            return None
+        output = max(output, int(meta.get("totalTokenCount", incoming + output)) - incoming)
+        if incoming < 0 or output < 0:
+            return None
+        return GeminiUsage(incoming, output)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
 class GeminiStructuredClient:
-    def __init__(self, *, api_key: str, api_base_url: str, timeout_seconds: int = 45):
+    def __init__(self, *, api_key: str, api_base_url: str, timeout_seconds: int = 45,
+                 thinking_by_model=None):
         self.api_key = api_key
         self.api_base_url = api_base_url.rstrip("/")
         self.timeout_seconds = max(1, int(timeout_seconds))
+        self.thinking_by_model = thinking_by_model or {}
 
     def generate_json(self, *, model: str, prompt: str, schema: dict, temperature: float = 0.3,
-                      max_output_tokens: int = 1024) -> tuple[dict, GeminiUsage]:
-        endpoint = f"{self.api_base_url}/models/{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(self.api_key)}"
+                      max_output_tokens: int = 1024):
+        endpoint = f"{self.api_base_url}/models/{urllib.parse.quote(model)}:generateContent"
         request_payload = {
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {
@@ -88,107 +148,162 @@ class GeminiStructuredClient:
                 "responseSchema": schema,
             },
         }
-        data = json.dumps(request_payload).encode("utf-8")
+        if model in self.thinking_by_model:
+            request_payload["generationConfig"]["thinkingConfig"] = self.thinking_by_model[model]
         request = urllib.request.Request(
-            endpoint,
-            method="POST",
-            data=data,
-            headers={"Content-Type": "application/json", "User-Agent": "MilesContentEngine/3.3"},
+            endpoint, method="POST", data=json.dumps(request_payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "User-Agent": "MilesContentEngine/3.3.1",
+                     "x-goog-api-key": self.api_key},
         )
         try:
             with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
-                body = json.loads(response.read().decode("utf-8"))
+                raw = response.read()
         except urllib.error.HTTPError as error:
-            detail = ""
-            try:
-                detail = error.read().decode("utf-8")
-            except Exception:  # noqa: BLE001
-                detail = ""
-            raise RuntimeError(f"Gemini API HTTP {error.code}: {detail or error.reason}") from error
-        except urllib.error.URLError as error:
-            raise RuntimeError(f"Gemini API connection failed: {error}") from error
-
-        candidates = _validate_type(_required(body, "candidates"), list, "candidates")
-        if not candidates:
-            raise StructuredResponseError("Gemini returned no candidates.")
-        first = _validate_type(candidates[0], dict, "candidates[0]")
-        content = _validate_type(_required(first, "content"), dict, "content")
-        parts = _validate_type(_required(content, "parts"), list, "parts")
-        if not parts or not isinstance(parts[0], dict) or "text" not in parts[0]:
-            raise StructuredResponseError("Gemini candidate is missing text content.")
-        text = str(parts[0]["text"]).strip()
+            # Never print provider bodies/URLs; they may echo credentials or input.
+            raise GeminiHTTPError(error.code) from None
+        except (OSError, urllib.error.URLError):
+            raise RuntimeError("Gemini connection failed or timed out; billing may be uncertain") from None
         try:
+            body = json.loads(raw)
+            if not isinstance(body, dict):
+                raise ValueError
+        except (ValueError, UnicodeError):
+            raise GeminiResponseError("Gemini returned a malformed response envelope", retryable=True) from None
+        usage = _usage(body)
+        try:
+            candidates = body.get("candidates") or []
+            if not candidates:
+                raise GeminiResponseError("Gemini returned no candidate (check safety/model settings)", usage=usage)
+            first = candidates[0]
+            reason = first.get("finishReason")
+            if reason == "MAX_TOKENS":
+                raise GeminiResponseError("Gemini output token limit exhausted", usage=usage, retryable=True)
+            if reason != "STOP":
+                raise GeminiResponseError("Gemini did not finish normally", usage=usage)
+            parts = first.get("content", {}).get("parts", [])
+            text = "".join(part.get("text", "") for part in parts if not part.get("thought"))
             payload = json.loads(text)
-        except json.JSONDecodeError as error:
-            raise StructuredResponseError(f"Gemini response is not valid JSON: {error}") from error
-
-        usage = body.get("usageMetadata") or {}
-        prompt_tokens = int(usage.get("promptTokenCount") or _count_tokens_rough(prompt))
-        candidate_tokens = int(usage.get("candidatesTokenCount") or _count_tokens_rough(text))
-        return payload, GeminiUsage(input_tokens=prompt_tokens, output_tokens=candidate_tokens)
+            _schema_check(payload, schema)
+        except GeminiResponseError:
+            raise
+        except (ValueError, TypeError, AttributeError, KeyError):
+            raise GeminiResponseError("Gemini returned incomplete or invalid structured JSON", usage=usage,
+                                      retryable=True) from None
+        return payload, usage
 
 
 class GeminiPaidGuard:
-    """Shared paid-call guard with budget reserve/commit/release."""
+    """Reserve each attempt; settle costs and checkpoint successful JSON atomically."""
 
-    def __init__(self, *, config: dict, budget: Budget, authorize_paid_generation: bool, stage_name: str):
+    def __init__(self, *, config: dict, budget: Budget, authorize_paid_generation: bool, stage_name: str,
+                 request_scope=None, progress=None):
         self.config = config
         self.budget = budget
         self.authorize_paid_generation = bool(authorize_paid_generation)
         self.stage_name = stage_name
-        self.request_count = 0
-        self.max_requests = int(((config.get("phase3c") or {}).get("strictPilotLimits") or {}).get("maxTotalPaidRequests", 200))
-        self.pricing = (((config.get("phase3c") or {}).get("gemini") or {}).get("pricingByModel") or {})
+        self.scope = request_scope or stage_name
+        self.progress = progress or (lambda message: None)
+        self.request_count = self.cache_hits = self.retries = 0
+        self.recorded_micro = 0
+        settings = config.get("phase3c") or {}
+        self.max_requests = int((settings.get("strictPilotLimits") or {}).get("maxTotalPaidRequests", 200))
+        self.gemini = settings.get("gemini") or {}
+        self.pricing = self.gemini.get("pricingByModel") or {}
+        self.max_attempts = min(3, max(1, int(self.gemini.get("maxAttempts", 2))))
 
     @property
-    def paid(self) -> bool:
+    def paid(self):
         return True
 
-    def _model_rates(self, model: str) -> dict:
+    def _model_rates(self, model):
         rates = self.pricing.get(model) or self.pricing.get("default")
         if not rates:
             raise ValueError(f"No pricing configured for Gemini model {model!r}")
         return rates
 
-    def estimate_micro(self, *, model: str, prompt_text: str, max_output_tokens: int) -> int:
-        in_tokens = _count_tokens_rough(prompt_text)
-        out_tokens = max(1, int(max_output_tokens))
-        return _estimate_from_rates(self._model_rates(model), in_tokens, out_tokens)
+    def estimate_micro(self, *, model, prompt_text, max_output_tokens):
+        # Include schema/metadata overhead in the caller's prompt estimate.
+        return _estimate_from_rates(self._model_rates(model), _count_tokens_rough(prompt_text), max_output_tokens)
 
-    def usage_micro(self, *, model: str, usage: GeminiUsage) -> int:
+    def usage_micro(self, *, model, usage):
         return _estimate_from_rates(self._model_rates(model), usage.input_tokens, usage.output_tokens)
 
     def _assert_authorized(self):
         if not self.config["safety"]["allowPaidCalls"]:
             raise ProviderAuthorizationError("safety.allowPaidCalls is false; live paid generation is disabled.")
         if not self.authorize_paid_generation:
-            raise ProviderAuthorizationError(
-                "Live paid generation requires explicit authorization. Re-run with --authorize-paid-generation."
-            )
-        if self.request_count >= self.max_requests:
-            raise ProviderAuthorizationError("strict pilot request limit reached before this call.")
+            raise ProviderAuthorizationError("Live paid generation requires --authorize-paid-generation.")
 
-    def run_paid_json(self, *, client: GeminiStructuredClient, model: str, prompt: str, schema: dict,
-                      temperature: float, max_output_tokens: int, request_key: str) -> dict:
+    def run_paid_json(self, *, client, model, prompt, schema, temperature, max_output_tokens, request_key,
+                      task="structured", validate=None):
         self._assert_authorized()
-        estimate = self.estimate_micro(model=model, prompt_text=prompt, max_output_tokens=max_output_tokens)
-        job_id = f"phase3c:{self.stage_name}:{_slugify(model)}:{request_key}"
-        self.budget.reserve(job_id, estimate, background=False)
-        try:
-            payload, usage = client.generate_json(
-                model=model,
-                prompt=prompt,
-                schema=schema,
-                temperature=temperature,
-                max_output_tokens=max_output_tokens,
-            )
-            actual = self.usage_micro(model=model, usage=usage)
-            self.budget.commit(job_id, actual)
+        thinking = (self.gemini.get("thinkingByModel") or {}).get(model)
+        digest = hashlib.sha256(json.dumps([model, prompt, schema, temperature, thinking,
+                                           self.gemini.get("apiBaseUrl"), "3c.1"], sort_keys=True).encode()).hexdigest()
+        logical = f"phase3c:{self.stage_name}:{digest}"
+        cached = self.budget.request_checkpoint(logical)
+        if cached is not None:
+            self.cache_hits += 1
+            self.progress(f"{task}: paid checkpoint hit ({self.cache_hits})")
+            if validate:
+                validate(cached)
+            return cached
+        configured = (self.gemini.get("outputTokensByTask") or {}).get(task, max_output_tokens)
+        limit = max(1, int(configured))
+        for attempt in range(self.max_attempts):
+            estimate = self.estimate_micro(model=model,
+                prompt_text=prompt + json.dumps(schema), max_output_tokens=limit)
+            job_id = f"{logical}:attempt:{uuid.uuid4().hex}"
+            self.budget.reserve(job_id, estimate, background=False, logical_id=logical,
+                                scope=self.scope, max_requests=self.max_requests,
+                                legacy_job_id=f"phase3c:{self.stage_name}:{_slugify(model)}:{request_key}")
             self.request_count += 1
-            return payload
-        except Exception:
-            self.budget.release(job_id)
-            raise
+            self.progress(f"{task}: attempt {attempt + 1}; reserved ${estimate / MICRO:.6f}")
+            retry = False
+            try:
+                payload, usage = client.generate_json(model=model, prompt=prompt, schema=schema,
+                                                    temperature=temperature, max_output_tokens=limit)
+            except GeminiHTTPError as error:
+                if error.status in (400, 401, 402, 403, 404, 429):
+                    self.budget.release(job_id, logical_id=logical)
+                    retry = error.status == 429
+                else:
+                    self.budget.commit(job_id, estimate, logical_id=logical, uncertain=True, estimated=True)
+                    self.recorded_micro += estimate
+                if not retry or attempt + 1 == self.max_attempts:
+                    raise
+            except GeminiResponseError as error:
+                actual = self.usage_micro(model=model, usage=error.usage) if error.usage else estimate
+                self.budget.commit(job_id, actual, logical_id=logical, estimated=error.usage is None)
+                self.recorded_micro += actual
+                self.progress(f"{task}: invalid response; recorded ${actual / MICRO:.6f}")
+                retry = error.retryable
+                if not retry or attempt + 1 == self.max_attempts:
+                    raise
+                limit = min(16384, limit * 2)
+            except Exception:
+                # A timeout may have reached the provider. Do not release or automatically repeat it.
+                self.budget.commit(job_id, estimate, logical_id=logical, uncertain=True, estimated=True)
+                self.recorded_micro += estimate
+                raise
+            else:
+                actual = self.usage_micro(model=model, usage=usage) if usage else estimate
+                if validate:
+                    try:
+                        validate(payload)
+                    except Exception:
+                        self.budget.commit(job_id, actual, logical_id=logical, estimated=usage is None)
+                        self.recorded_micro += actual
+                        raise
+                self.budget.commit(job_id, actual, logical_id=logical, checkpoint=payload, estimated=usage is None)
+                self.recorded_micro += actual
+                self.progress(f"{task}: recorded ${actual / MICRO:.6f}; total ${self.recorded_micro / MICRO:.6f}")
+                return payload
+            if retry:
+                self.retries += 1
+                self.progress(f"{task}: retry {self.retries} after backoff")
+                time.sleep(min(4, 2 ** attempt))
+        raise AssertionError("unreachable")
 
 
 class GeminiStoryAssessmentProvider:
@@ -270,8 +385,9 @@ class GeminiStoryAssessmentProvider:
             prompt=prompt,
             schema=schema_obj,
             temperature=0.2,
-            max_output_tokens=1400,
+            max_output_tokens=3072,
             request_key=request_key,
+            task="assessment",
         )
         if not isinstance(payload, list):
             raise StructuredResponseError("Assessment response must be an array.")
@@ -340,27 +456,29 @@ class GeminiExploreNarrationProvider:
             f"EVIDENCE:\n{json.dumps(evidence, ensure_ascii=True)}"
         )
         request_key = hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:20]
-        payload = self.guard.run_paid_json(
+        def validate(payload):
+            text = str(payload.get("text") or "").strip()
+            claims = payload.get("claims") or []
+            if not text:
+                raise StructuredResponseError("Explore narration text is empty.")
+            validate_text_quality(text)
+            for claim in claims:
+                cid = str(claim.get("claimId") or "")
+                if cid not in allowed_claim_ids:
+                    raise StructuredResponseError(f"Narration claimId {cid!r} is not grounded in retained evidence.")
+                if allowed_keys.get(cid) and claim.get("claimKey") != allowed_keys[cid]:
+                    raise StructuredResponseError("Narration claimKey does not match retained evidence.")
+
+        return self.guard.run_paid_json(
             client=self.client,
             model=self.model,
             prompt=prompt,
             schema=schema_obj,
             temperature=0.45,
-            max_output_tokens=500,
+            max_output_tokens=4096,
             request_key=request_key,
+            task="exploreNarration", validate=validate,
         )
-        text = str(payload.get("text") or "").strip()
-        claims = payload.get("claims") or []
-        if not text:
-            raise StructuredResponseError("Explore narration text is empty.")
-        validate_text_quality(text)
-        for claim in claims:
-            cid = str(claim.get("claimId") or "")
-            if cid not in allowed_claim_ids:
-                raise StructuredResponseError(f"Narration claimId {cid!r} is not grounded in retained evidence.")
-            if allowed_keys.get(cid) and claim.get("claimKey") != allowed_keys[cid]:
-                raise StructuredResponseError("Narration claimKey does not match retained evidence.")
-        return payload
 
 
 class GeminiImagineProvider:
@@ -425,8 +543,9 @@ class GeminiImagineProvider:
             prompt=prompt,
             schema=schema_obj,
             temperature=0.7,
-            max_output_tokens=900,
+            max_output_tokens=4096,
             request_key=request_key,
+            task="imagineWorldbuilding",
         )
         return payload
 
@@ -461,8 +580,9 @@ class GeminiImagineProvider:
             prompt=prompt,
             schema=schema_obj,
             temperature=0.1,
-            max_output_tokens=400,
+            max_output_tokens=2048,
             request_key=request_key,
+            task="worldConsistency",
         )
 
     def generate(self, request: dict) -> dict:
@@ -493,17 +613,19 @@ class GeminiImagineProvider:
             f"MODE:\n{json.dumps({'variant': request.get('variant'), 'perspective': request.get('perspective'), 'narrativeMode': request.get('narrativeMode', 'standalone')}, ensure_ascii=True)}"
         )
         request_key = hashlib.sha256(("imagine|" + prompt).encode("utf-8")).hexdigest()[:20]
-        payload = self.guard.run_paid_json(
+        def validate(payload):
+            text = str(payload.get("text") or "").strip()
+            if not text:
+                raise StructuredResponseError("Imagine narration text is empty.")
+            validate_text_quality(text)
+
+        return self.guard.run_paid_json(
             client=self.client,
             model=self.narration_model,
             prompt=prompt,
             schema=schema_obj,
             temperature=0.65,
-            max_output_tokens=700,
+            max_output_tokens=3072,
             request_key=request_key,
+            task="imagineNarration", validate=validate,
         )
-        text = str(payload.get("text") or "").strip()
-        if not text:
-            raise StructuredResponseError("Imagine narration text is empty.")
-        validate_text_quality(text)
-        return payload
