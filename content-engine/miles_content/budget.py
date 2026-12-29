@@ -76,7 +76,7 @@ class Budget:
         """Sum spent and still-reserved micro-USD for timestamps starting with prefix."""
         settled = {e["jobId"] for e in state["entries"] if e["type"] in ("commit", "release")}
         reserved = sum(e["micro"] for e in state["entries"] if e["type"] == "reserve"
-                       and e["jobId"] not in settled and e["ts"].startswith(prefix))
+                       and e["jobId"] not in settled)
         spent = sum(e["micro"] for e in state["entries"] if e["type"] == "commit" and e["ts"].startswith(prefix))
         return spent, reserved
 
@@ -101,13 +101,28 @@ class Budget:
                 "daySpentMicroUsd": day_spent + day_reserved, "level": level, "paused": state["paused"]}
 
     # -- operations ---------------------------------------------------------
-    def reserve(self, job_id, micro, background=True):
+    def reserve(self, job_id, micro, background=True, *, logical_id=None, scope=None, max_requests=None, legacy_job_id=None):
         """Hold funds for a job. Raises BudgetError instead of ever exceeding a limit."""
         if micro < 0:
             raise ValueError("negative amount")
         with self._locked() as state:
             if any(e["type"] == "reserve" and e["jobId"] == job_id for e in state["entries"]):
                 raise BudgetError(f"{job_id} already has a reservation")
+            if legacy_job_id:
+                old = [e for e in state["entries"] if e["jobId"] == legacy_job_id]
+                if any(e["type"] == "reserve" for e in old) and not any(e["type"] in ("commit", "release") for e in old):
+                    raise BudgetError("Unsettled legacy reservation; reconcile billing before retrying")
+            if logical_id:
+                related = [e for e in state["entries"] if e.get("logicalId") == logical_id]
+                settled = {e["jobId"] for e in related if e["type"] in ("commit", "release")}
+                if any(e["type"] == "reserve" and e["jobId"] not in settled for e in related):
+                    raise BudgetError("Unsettled prior request; reconcile billing before retrying")
+                if any(e.get("uncertain") for e in related):
+                    raise BudgetError("Prior request has uncertain billing; reconcile before retrying")
+                if any("checkpoint" in e for e in related):
+                    raise BudgetError("Request already completed; reload its checkpoint")
+            if max_requests is not None and sum(e["type"] == "reserve" and e.get("scope") == scope for e in state["entries"]) >= max_requests:
+                raise BudgetError("strict pilot request limit reached")
             status = self._status(state)
             if status["level"] == "paused":
                 raise BudgetError("spending is paused")
@@ -122,23 +137,45 @@ class Budget:
             if status["daySpentMicroUsd"] + micro > usd_to_micro(self.config["dailyCapUsd"]):
                 raise BudgetError("daily budget would be exceeded")
             state["entries"].append({"ts": self.clock().isoformat(), "type": "reserve",
-                                     "jobId": job_id, "micro": micro})
+                                     "jobId": job_id, "micro": micro, "logicalId": logical_id, "scope": scope})
 
-    def commit(self, job_id, actual_micro):
+    def commit(self, job_id, actual_micro, *, logical_id=None, checkpoint=None, uncertain=False, estimated=False):
         """Record real spend. An overrun is recorded honestly and pauses further spending."""
+        if actual_micro < 0:
+            raise ValueError("negative amount")
         with self._locked() as state:
             self._require_open_reservation(state, job_id)
-            state["entries"].append({"ts": self.clock().isoformat(), "type": "commit",
-                                     "jobId": job_id, "micro": actual_micro})
-            if self._status(state)["spentMicroUsd"] >= usd_to_micro(self.config["monthlyCapUsd"]):
+            reservation = next(e for e in state["entries"] if e["type"] == "reserve" and e["jobId"] == job_id)
+            logical_id = reservation.get("logicalId") or logical_id
+            entry = {"ts": self.clock().isoformat(), "type": "commit",
+                     "jobId": job_id, "micro": actual_micro, "logicalId": logical_id,
+                     "uncertain": uncertain, "estimated": estimated}
+            if checkpoint is not None:
+                entry["checkpoint"] = checkpoint
+            state["entries"].append(entry)
+            status = self._status(state)
+            held = reservation["micro"]
+            if actual_micro > held:
+                state["paused"] = "request exceeded reserved estimate"
+            elif status["spentMicroUsd"] >= usd_to_micro(self.config["monthlyCapUsd"]):
                 state["paused"] = "monthly cap reached"
 
-    def release(self, job_id):
+    def request_checkpoint(self, logical_id):
+        """Read paid result from the same atomic ledger entry that settled its cost."""
+        with self._locked() as state:
+            for entry in reversed(state["entries"]):
+                if entry.get("logicalId") == logical_id and "checkpoint" in entry:
+                    return entry["checkpoint"]
+        return None
+
+    def release(self, job_id, *, logical_id=None):
         """Return an unused reservation (job failed before any paid call)."""
         with self._locked() as state:
             self._require_open_reservation(state, job_id)
+            reservation = next(e for e in state["entries"] if e["type"] == "reserve" and e["jobId"] == job_id)
+            logical_id = reservation.get("logicalId") or logical_id
             state["entries"].append({"ts": self.clock().isoformat(), "type": "release",
-                                     "jobId": job_id, "micro": 0})
+                                     "jobId": job_id, "micro": 0, "logicalId": logical_id})
 
     def pause(self, reason):
         with self._locked() as state:
@@ -154,3 +191,4 @@ class Budget:
         settled = any(e["type"] in ("commit", "release") and e["jobId"] == job_id for e in state["entries"])
         if not reserved or settled:
             raise BudgetError(f"{job_id} has no open reservation")
+
