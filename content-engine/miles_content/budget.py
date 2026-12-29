@@ -1,0 +1,156 @@
+"""Application-enforced spending limits.
+
+Money is integer micro-USD (1e-6 dollars) so totals never drift. Cloud billing budgets only
+alert after the fact; this ledger is the gate: spend must be *reserved* before any paid call
+and a reservation that would breach a limit is refused. State lives in one JSON file written
+atomically under an exclusive file lock, so concurrent workers cannot both pass the check.
+"""
+
+import fcntl
+import json
+import os
+import tempfile
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+MICRO = 1_000_000
+
+
+class BudgetError(Exception):
+    """Raised when a reservation would breach a limit or spending is paused."""
+
+
+def usd_to_micro(usd):
+    return round(usd * MICRO)
+
+
+def estimate_micro_usd(pricing, profile, text):
+    """Conservative pre-call estimate; mirrors the rates used by the existing generators."""
+    chars = len(text)
+    if profile["provider"] == "neural2":
+        raw = chars * pricing["neural2UsdPerMillionChars"]  # $/M chars == micro-USD per char
+    else:
+        # Same model as premium/generate_explore_cloud.py: 100 wpm, 25 audio tokens/s.
+        seconds = len(text.split()) / pricing["wordsPerMinute"] * 60
+        raw = seconds * pricing["audioTokensPerSecond"] * pricing["geminiAudioUsdPerMillionTokens"]
+        raw += chars / 4 * pricing["geminiInputUsdPerMillionTokens"]
+    return int(raw * pricing["safetyMultiplier"]) + 1
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+class Budget:
+    def __init__(self, path, config, clock=_now):
+        self.path, self.config, self.clock = Path(path), config["budget"], clock
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+
+    @contextmanager
+    def _locked(self):
+        with open(str(self.path) + ".lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            state = self._read()
+            yield state
+            self._write(state)
+
+    def _read(self):
+        if not self.path.exists():
+            return {"version": 1, "entries": [], "paused": None}
+        return json.loads(self.path.read_text("utf-8"))
+
+    def _write(self, state):
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile("w", dir=self.path.parent, delete=False) as handle:
+                temporary = Path(handle.name)
+                json.dump(state, handle, indent=1, sort_keys=True)
+            os.replace(temporary, self.path)
+        finally:
+            if temporary is not None and temporary.exists():
+                temporary.unlink()
+
+    # -- accounting ---------------------------------------------------------
+    def _totals(self, state, prefix):
+        """Sum spent and still-reserved micro-USD for timestamps starting with prefix."""
+        settled = {e["jobId"] for e in state["entries"] if e["type"] in ("commit", "release")}
+        reserved = sum(e["micro"] for e in state["entries"] if e["type"] == "reserve"
+                       and e["jobId"] not in settled and e["ts"].startswith(prefix))
+        spent = sum(e["micro"] for e in state["entries"] if e["type"] == "commit" and e["ts"].startswith(prefix))
+        return spent, reserved
+
+    def status(self):
+        with self._locked() as state:
+            return self._status(state)
+
+    def _status(self, state):
+        now = self.clock()
+        cap = usd_to_micro(self.config["monthlyCapUsd"])
+        spent, reserved = self._totals(state, now.strftime("%Y-%m"))
+        day_spent, day_reserved = self._totals(state, now.strftime("%Y-%m-%d"))
+        used = spent + reserved
+        level = "ok"
+        for fraction in sorted(self.config["softAlertFractions"]):
+            if used >= cap * fraction:
+                level = f"alert-{int(fraction * 100)}"
+        if state["paused"] or spent >= cap:
+            level = "paused"
+        return {"period": now.strftime("%Y-%m"), "capMicroUsd": cap, "spentMicroUsd": spent,
+                "reservedMicroUsd": reserved, "remainingMicroUsd": max(0, cap - used),
+                "daySpentMicroUsd": day_spent + day_reserved, "level": level, "paused": state["paused"]}
+
+    # -- operations ---------------------------------------------------------
+    def reserve(self, job_id, micro, background=True):
+        """Hold funds for a job. Raises BudgetError instead of ever exceeding a limit."""
+        if micro < 0:
+            raise ValueError("negative amount")
+        with self._locked() as state:
+            if any(e["type"] == "reserve" and e["jobId"] == job_id for e in state["entries"]):
+                raise BudgetError(f"{job_id} already has a reservation")
+            status = self._status(state)
+            if status["level"] == "paused":
+                raise BudgetError("spending is paused")
+            cap = status["capMicroUsd"]
+            # Background (predictive) work may not touch the on-demand reserve.
+            usable = cap - (usd_to_micro(self.config["monthlyCapUsd"] * self.config["onDemandReserveFraction"])
+                            if background else 0)
+            if micro > usd_to_micro(self.config["perJobCapUsd"]):
+                raise BudgetError("job exceeds the per-job limit")
+            if status["spentMicroUsd"] + status["reservedMicroUsd"] + micro > usable:
+                raise BudgetError("monthly budget would be exceeded")
+            if status["daySpentMicroUsd"] + micro > usd_to_micro(self.config["dailyCapUsd"]):
+                raise BudgetError("daily budget would be exceeded")
+            state["entries"].append({"ts": self.clock().isoformat(), "type": "reserve",
+                                     "jobId": job_id, "micro": micro})
+
+    def commit(self, job_id, actual_micro):
+        """Record real spend. An overrun is recorded honestly and pauses further spending."""
+        with self._locked() as state:
+            self._require_open_reservation(state, job_id)
+            state["entries"].append({"ts": self.clock().isoformat(), "type": "commit",
+                                     "jobId": job_id, "micro": actual_micro})
+            if self._status(state)["spentMicroUsd"] >= usd_to_micro(self.config["monthlyCapUsd"]):
+                state["paused"] = "monthly cap reached"
+
+    def release(self, job_id):
+        """Return an unused reservation (job failed before any paid call)."""
+        with self._locked() as state:
+            self._require_open_reservation(state, job_id)
+            state["entries"].append({"ts": self.clock().isoformat(), "type": "release",
+                                     "jobId": job_id, "micro": 0})
+
+    def pause(self, reason):
+        with self._locked() as state:
+            state["paused"] = reason
+
+    def resume(self):
+        with self._locked() as state:
+            state["paused"] = None
+
+    @staticmethod
+    def _require_open_reservation(state, job_id):
+        reserved = any(e["type"] == "reserve" and e["jobId"] == job_id for e in state["entries"])
+        settled = any(e["type"] in ("commit", "release") and e["jobId"] == job_id for e in state["entries"])
+        if not reserved or settled:
+            raise BudgetError(f"{job_id} has no open reservation")

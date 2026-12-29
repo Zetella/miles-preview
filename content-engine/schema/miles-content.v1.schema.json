@@ -1,0 +1,510 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://miles.example/schema/miles-content.v1.schema.json",
+  "title": "Miles content library",
+  "type": "object",
+  "required": [
+    "kind",
+    "schemaVersion",
+    "libraryRevision",
+    "places",
+    "narrations",
+    "audio",
+    "audioProfiles",
+    "routes"
+  ],
+  "properties": {
+    "kind": {
+      "const": "miles.content.library"
+    },
+    "schemaVersion": {
+      "type": "string",
+      "pattern": "^1\\.\\d+\\.\\d+$"
+    },
+    "libraryRevision": {
+      "type": "integer"
+    },
+    "generatedAt": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "places": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "location",
+          "validation",
+          "publication"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "marker",
+              "area",
+              "gate",
+              "corridor"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "location": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "[longitude, latitude]; null only for non-marker kinds"
+          },
+          "legacyKeys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "cell": {
+            "type": "string"
+          },
+          "attributes": {
+            "type": "object"
+          },
+          "media": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "type"
+              ],
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "curated",
+                    "wikipedia",
+                    "nrhp",
+                    "gnis",
+                    "nps",
+                    "state_encyclopedia",
+                    "historical_society",
+                    "generated",
+                    "user"
+                  ]
+                },
+                "ref": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "license": {
+                  "type": "string"
+                },
+                "attribution": {
+                  "type": "string"
+                },
+                "retrievedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "validation": {
+            "type": "object",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "unvalidated",
+                  "auto_passed",
+                  "flagged",
+                  "human_approved",
+                  "rejected"
+                ]
+              },
+              "checkedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "checks": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "notes": {
+                "type": "string"
+              }
+            }
+          },
+          "publication": {
+            "type": "object",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "draft",
+                  "staged",
+                  "published",
+                  "withdrawn"
+                ]
+              },
+              "revision": {
+                "type": "integer"
+              },
+              "publishedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "narrations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "placeId",
+          "experience",
+          "text",
+          "textSha256",
+          "validation",
+          "publication"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "placeId": {
+            "type": "string"
+          },
+          "experience": {
+            "type": "string",
+            "enum": [
+              "explore",
+              "imagine",
+              "create"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "textSha256": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "variant": {
+            "type": "object",
+            "properties": {
+              "edition": {
+                "type": "string"
+              },
+              "depth": {
+                "type": [
+                  "string",
+                  "integer",
+                  "null"
+                ]
+              }
+            }
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "type"
+              ],
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "curated",
+                    "wikipedia",
+                    "nrhp",
+                    "gnis",
+                    "nps",
+                    "state_encyclopedia",
+                    "historical_society",
+                    "generated",
+                    "user"
+                  ]
+                },
+                "ref": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "license": {
+                  "type": "string"
+                },
+                "attribution": {
+                  "type": "string"
+                },
+                "retrievedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "validation": {
+            "type": "object",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "unvalidated",
+                  "auto_passed",
+                  "flagged",
+                  "human_approved",
+                  "rejected"
+                ]
+              },
+              "checkedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "checks": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "notes": {
+                "type": "string"
+              }
+            }
+          },
+          "publication": {
+            "type": "object",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "draft",
+                  "staged",
+                  "published",
+                  "withdrawn"
+                ]
+              },
+              "revision": {
+                "type": "integer"
+              },
+              "publishedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "audio": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "narrationId",
+          "profileId",
+          "tier",
+          "cacheKey",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "narrationId": {
+            "type": "string"
+          },
+          "profileId": {
+            "type": "string"
+          },
+          "tier": {
+            "type": "string",
+            "enum": [
+              "premium",
+              "standard"
+            ]
+          },
+          "cacheKey": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "planned",
+              "queued",
+              "generating",
+              "ready",
+              "failed",
+              "retired"
+            ]
+          },
+          "file": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "costMicroUsd": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "generatedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "audioProfiles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "provider",
+          "voice",
+          "language",
+          "encoding"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "neural2",
+              "gemini",
+              "gemini-cloud"
+            ]
+          },
+          "model": {
+            "type": "string"
+          },
+          "voice": {
+            "type": "string"
+          },
+          "style": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "speakingRate": {
+            "type": "number"
+          },
+          "encoding": {
+            "type": "string"
+          },
+          "sampleRate": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "routes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "journeyKind"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "city": {
+            "type": "string"
+          },
+          "journeyKind": {
+            "type": "string",
+            "enum": [
+              "highway",
+              "local",
+              "walking"
+            ]
+          },
+          "geometry": {
+            "type": "object"
+          },
+          "stops": {
+            "type": "array"
+          }
+        }
+      }
+    }
+  }
+}
