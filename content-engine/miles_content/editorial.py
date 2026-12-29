@@ -117,9 +117,10 @@ def check_draft(payload, request, mode):
         evidence_text = " ".join(f["statement"] for f in selected.values())
         if not set(re.findall(r"\b\d+(?:\.\d+)?\b", text)) <= set(re.findall(r"\b\d+(?:\.\d+)?\b", evidence_text)):
             issues.append("unsupported_numeric_detail")
-    else:
-        if not re.search(r"\b(in this (?:imagined|imaginary|fictional) world|in the (?:realm|world|tales|lore) of|in our story|in this tale|imagine)\b", lower):
-            issues.append("fictional_framing_missing")
+    elif re.match(
+        r"^\W*(?:in our story|in this (?:imagined|imaginary|fictional) world|imagine a place)\b", lower
+    ):
+        issues.append("formulaic_opening")
     issues = list(dict.fromkeys(issues))
     return {"score": max(0, 100 - 20*len(issues)), "issues": issues, "wordCount": len(tokens),
             "accepted": not issues, "reusedPhrases": reused}

@@ -135,15 +135,26 @@ class EditorialTests(unittest.TestCase):
         self.assertIn("unsupported_numeric_detail", result["issues"])
         self.assertIn("unsupported_claim_reference", result["issues"])
 
-    def test_imagine_repetition_framing_and_instructions(self):
+    def test_imagine_repetition_and_instructions(self):
         prior = ["In the realm the warding bells ring over the glimmer road",
                  "In other tales the warding bells mark the glimmer road"]
         result = editorial.check_draft({"text":"Keep your eyes on the warding bells near the glimmer road. You can hear them, and you should toss your coins into the waters."},
                                         {"variant":"standard", "editorialContext":editorial.recent_context(prior)}, "imagine")
-        self.assertIn("fictional_framing_missing", result["issues"])
         self.assertIn("unverified_sensory_or_real_world_instruction", result["issues"])
         self.assertIn("repetitive_regional_vocabulary", result["issues"])
         self.assertNotEqual(editorial.theme_for(0), editorial.theme_for(1))
+
+    def test_imagine_accepts_immersive_opening_and_flags_formulaic_framing(self):
+        scene = (
+            "The bridge keeper found a silver key under the last plank. By dusk she knew "
+            "which lock it fit and why the river guild had been waiting."
+        )
+        request = {"variant": "short"}
+        self.assertTrue(editorial.check_draft({"text": scene}, request, "imagine")["accepted"])
+        for prefix in ("In our story", "In this imagined world", "Imagine a place"):
+            with self.subTest(prefix=prefix):
+                result = editorial.check_draft({"text": prefix + ". " + scene}, request, "imagine")
+                self.assertIn("formulaic_opening", result["issues"])
 
     def test_thin_evidence_skips_all_paid_generation(self):
         config = load_config()

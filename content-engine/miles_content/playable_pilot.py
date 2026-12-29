@@ -222,6 +222,10 @@ for(const [m,label] of [[1,'Imagine'],[0,'Explore']]){
  const stories=pilotRows.filter(r=>r.experience===(m?'imagine':'explore'));
  const button=document.createElement('button');button.className='primary';button.style.cssText='width:100%;padding:12px;border-radius:12px';button.textContent='Test new '+label+' stories ('+stories.length+')';
  button.onclick=()=>{setup(m);if(m===1)selectForge('glasswater');$('testRoute').selectedIndex=pilotRouteIndex[m];$('voice').value='premium';mode(3);$('spoken').checked=true;startTrip(false)};
+ if(m===1){
+  const intro=document.createElement('small');intro.textContent='Imagine · Fictional stories inspired by real places.';
+  pilotPanel.append(intro);
+ }
  pilotPanel.append(button)
 }
 document.getElementById('artGrid').before(pilotPanel);"""),

@@ -3761,7 +3761,7 @@ function renderBuilder(){
   })
  };
  if(builderStep==='world'){
-  head('Which world shall we visit?','Choose a saved world or create your own.');
+  head('Which world shall we visit?','Choose a fictional world inspired by real places, or create your own.');
   for(const w of [forgeDefaults,...P.forgeWorlds]){jbButton(choices,w.name,w.id==='glasswater'?'Classic fantasy world':forgeSettings[w.setting].label+' · '+w.tone,'imagine',()=>{selectForge(w.id);jbGo(testingSetup?'travel':'start')},w.id==='glasswater');if(w.id!=='glasswater')jbButton(choices,'Edit '+w.name,'Edit names and terminology while stationary.','edit',()=>openForge(w))}
   jbButton(choices,'Create your own world','Shape a realm with five quick choices.','add',()=>openForge());
   if(testingSetup)quick();return
