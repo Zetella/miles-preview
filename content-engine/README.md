@@ -271,3 +271,61 @@ To test on Cloud Shell, serve the repository root with
 `/miles-pilot.html`. For phone testing, the owner can intentionally commit
 only the generated `miles-pilot.html` to the GitHub Pages repository after
 review. Do not commit state, the ledger, credentials or config modifications.
+
+### Phase 4B — I-75 corridor pilot
+
+From `content-engine/`, run the free preparation and preview:
+
+```bash
+python3 -m miles_content.corridor_pilot prepare
+python3 -m miles_content.corridor_pilot generate
+```
+
+This reads the existing Thomaston–Orlando I-75 simulation geometry, queries public
+discovery sources in roughly 25-mile sections within five miles of the route,
+and ranks up to 60 eligible candidates per experience across five geographic
+zones. It does not infer that a highway sign actually exists. Source-request
+coverage does not establish exhaustive geographic coverage. Incomplete sections
+are excluded by default; `prepare --allow-partial` may deliberately include
+sections with at least one successful source. Raw and filtered reports remain
+in `state/corridor-i75/`; a completed plan is frozen to preserve checkpoints.
+Existing place records and IDs are not changed. No paid calls or publication
+occur during preparation or preview.
+
+Once the owner approves the estimated cost, configure the existing Gemini key
+and temporarily enable `safety.allowPaidCalls` as in Phase 3C.2. Run:
+
+```bash
+python3 -m miles_content.corridor_pilot generate --live
+```
+
+Each invocation advances at most five new candidates per mode (use `--batch 1`
+for a smaller run). Successful operations and world memory are checkpointed;
+rerun the same command for the next batch or recovery. The existing shared cost
+ledger, monthly/daily/per-job limits and editorial gates apply. A selection is
+not a validated narration. Rejected and flagged stories are excluded. Actual
+approval counts and expenses vary. The preview cost is for one full batch, not
+a guarantee of provider billing or the cost of the full corridor.
+
+With approved live drafts, the following builds a separate HTML test using only
+verified premium Algieba recordings. `--audio` requires the existing cloud
+project, paid-call safety gate and interactive GENERATE authorization; it
+requests at most ten missing recordings per invocation. Shared audio caches
+and cost accounting are retained.
+
+```bash
+python3 -m miles_content.corridor_pilot build --audio
+```
+
+Use `build` without `--audio` to rebuild from verified cached recordings only.
+The file `miles-i75-pilot.html` appears in the repository root. It uses the
+original route geometry, isolated progress, actual coordinates with separate
+projected narration trigger points, and distinguishes nearby regional stories
+from physical collectible markers. It is a simulation only. The build reports
+the remaining maximum silent stretch by mode and number of ready stories.
+No browser narration is substituted for missing premium audio on the pilot
+route. The regular `index.html` and earlier `miles-pilot.html` are untouched.
+After checking the preview, the owner can explicitly commit and push the single
+HTML file for GitHub Pages (no automatic publication). Restore paid calls to
+disabled when done. If the file exceeds 85 MB the builder stops; a future asset
+packaging step is needed before expanding it further.
