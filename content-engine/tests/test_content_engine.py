@@ -199,6 +199,7 @@ class DiscoveryTests(unittest.TestCase):
 
         def __init__(self, rows):
             self.rows = rows
+            self.last_request_meta = {"attempts": 1, "cached": False}
 
         def discover(self, bbox, limit):
             return self.rows[:limit]
@@ -243,7 +244,7 @@ class DiscoveryTests(unittest.TestCase):
             "classification": {
                 "categoryWeights": discovery._default_category_weights(),
                 "sourceReliability": {"openstreetmap": 0.9, "wikidata": 0.85, "wikipedia": 0.65},
-                "regionalCategories": ["nature_area", "landmark"],
+                "regionalCategories": [],
             },
             "densityProfiles": discovery._default_density_profiles(),
             "limits": {"perSource": 20, "maxDiscoveriesPerTarget": 10, "duplicateDistanceMiles": 0.08, "minSignificance": 0.5},
@@ -258,7 +259,7 @@ class DiscoveryTests(unittest.TestCase):
         source = self._StaticSource([
             self._raw("openstreetmap", "n-1", "Known Fort", -84.30, 32.86, "historic_site"),
             self._raw("wikidata", "q-2", "New Museum", -84.32, 32.90, "cultural_attraction"),
-            self._raw("openstreetmap", "n-3", "River Greenway", -84.21, 32.95, "nature_area"),
+            self._raw("openstreetmap", "n-3", "River Greenway", -84.21, 32.95, "natural_attraction"),
             self._raw("openstreetmap", "n-4", "Low Rank", -84.33, 32.91, "landmark", significance=0.2),
         ])
         lib = copy.deepcopy(LIB)
@@ -276,10 +277,12 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(len(report["results"]), 1)
         self.assertEqual(report["results"][0]["selected"], 2)
         self.assertEqual(report["results"][0]["duplicates"], 1)
+        self.assertIn("duplicateOfName", report["duplicates"][0])
         kinds = {p["attributes"]["discovery"]["candidateKind"] for p in report["proposedPlaces"]}
         self.assertIn("collectible_marker", kinds)
-        self.assertIn("regional_narration", kinds)
+        self.assertEqual(report["results"][0]["classificationDiagnostics"]["candidateKindCounts"]["regional_narration"], 0)
         self.assertTrue(all(p["publication"]["status"] == "draft" for p in report["proposedPlaces"]))
+        self.assertGreater(len(report["results"][0]["evaluatedCandidates"]), 0)
 
     def test_discovery_supports_corridor_and_walking_boundary(self):
         config = {
@@ -288,7 +291,7 @@ class DiscoveryTests(unittest.TestCase):
             "classification": {
                 "categoryWeights": discovery._default_category_weights(),
                 "sourceReliability": {"openstreetmap": 0.9},
-                "regionalCategories": ["nature_area"],
+                "regionalCategories": [],
             },
             "densityProfiles": discovery._default_density_profiles(),
             "limits": {"perSource": 20, "maxDiscoveriesPerTarget": 20, "duplicateDistanceMiles": 0.05, "minSignificance": 0.4},
@@ -327,7 +330,7 @@ class DiscoveryTests(unittest.TestCase):
             "classification": {
                 "categoryWeights": discovery._default_category_weights(),
                 "sourceReliability": {"openstreetmap": 0.9},
-                "regionalCategories": ["nature_area"],
+                "regionalCategories": [],
             },
             "densityProfiles": discovery._default_density_profiles(),
             "limits": {"perSource": 10, "maxDiscoveriesPerTarget": 10, "duplicateDistanceMiles": 0.05, "minSignificance": 0.4},
@@ -354,7 +357,7 @@ class DiscoveryTests(unittest.TestCase):
             "classification": {
                 "categoryWeights": discovery._default_category_weights(),
                 "sourceReliability": {"openstreetmap": 0.9},
-                "regionalCategories": ["nature_area"],
+                "regionalCategories": [],
             },
             "densityProfiles": discovery._default_density_profiles(),
             "limits": {"perSource": 10, "maxDiscoveriesPerTarget": 10, "duplicateDistanceMiles": 0.05, "minSignificance": 0.4},
@@ -381,7 +384,7 @@ class DiscoveryTests(unittest.TestCase):
             "classification": {
                 "categoryWeights": discovery._default_category_weights(),
                 "sourceReliability": {"openstreetmap": 0.9},
-                "regionalCategories": ["nature_area"],
+                "regionalCategories": [],
             },
             "densityProfiles": discovery._default_density_profiles(),
             "limits": {"perSource": 10, "maxDiscoveriesPerTarget": 10, "duplicateDistanceMiles": 0.05, "minSignificance": 0.4},
@@ -447,6 +450,56 @@ class DiscoveryTests(unittest.TestCase):
             self.assertEqual(attempts2, 0)
             self.assertTrue(cached2)
             self.assertEqual(patched.call_count, 2)
+
+    def test_scoring_prioritizes_historic_and_nature_over_ordinary_entities(self):
+        config = {
+            "name": "priority-test",
+            "classification": {
+                "categoryWeights": discovery._default_category_weights(),
+                "sourceReliability": {"openstreetmap": 0.9, "wikipedia": 0.7},
+                "regionalCategories": [],
+            },
+            "densityProfiles": {
+                "rural": {"perSqMile": 1.0, "minSpacingMiles": 0.0, "maxCount": 20},
+                "urban": {"perSqMile": 1.0, "minSpacingMiles": 0.0, "maxCount": 20},
+                "highway": {"perSqMile": 1.0, "minSpacingMiles": 0.0, "maxCount": 20},
+                "pedestrian": {"perSqMile": 1.0, "minSpacingMiles": 0.0, "maxCount": 20},
+            },
+            "limits": {"perSource": 20, "maxDiscoveriesPerTarget": 20, "duplicateDistanceMiles": 0.01, "minSignificance": 0.3},
+            "targets": [{
+                "id": "priority-area",
+                "mode": "area",
+                "journeyKind": "local",
+                "bbox": [-84.5, 32.7, -84.1, 33.0],
+                "environment": "rural",
+            }],
+        }
+        source = self._StaticSource([
+            discovery.RawDiscovery(
+                source="openstreetmap", source_id="h1", name="Historic Mill Ruins", lon=-84.3, lat=32.85,
+                category="historic_site", tags={"historic": "ruins"}, source_reliability=0.9,
+                significance_hint=0.8, refs=[]),
+            discovery.RawDiscovery(
+                source="openstreetmap", source_id="n1", name="Sprewell Bluff Park", lon=-84.31, lat=32.86,
+                category="natural_attraction", tags={"natural": "yes", "tourism": "attraction"}, source_reliability=0.9,
+                significance_hint=0.75, refs=[]),
+            discovery.RawDiscovery(
+                source="wikipedia", source_id="s1", name="County School District", lon=-84.29, lat=32.87,
+                category="ordinary_school", tags={"amenity": "school"}, source_reliability=0.7,
+                significance_hint=0.78, refs=[]),
+            discovery.RawDiscovery(
+                source="wikipedia", source_id="r1", name="Local FM Radio", lon=-84.28, lat=32.88,
+                category="radio_station", tags={"communication:radio": "yes"}, source_reliability=0.7,
+                significance_hint=0.78, refs=[]),
+        ])
+        report = discovery.discover_candidates(copy.deepcopy(LIB), config, dry_run=True, providers=[source])
+        selected = report["results"][0]["evaluatedCandidates"]
+        by_name = {row["name"]: row for row in selected}
+        self.assertEqual(by_name["Historic Mill Ruins"]["decision"], "selected")
+        self.assertEqual(by_name["Sprewell Bluff Park"]["decision"], "selected")
+        self.assertEqual(by_name["County School District"]["candidateKind"], "regional_narration")
+        self.assertLess(by_name["County School District"]["scores"]["storytellingPotential"],
+                        by_name["Historic Mill Ruins"]["scores"]["storytellingPotential"])
 
 
 if __name__ == "__main__":

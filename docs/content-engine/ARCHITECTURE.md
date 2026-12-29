@@ -117,7 +117,9 @@ Runtime state (`content-engine/state/`) is git-ignored.
   - `highway_corridor` (polyline + buffer),
   - `walking_tour` (polygon).
 - Each candidate is scored by **significance**, **geographic relevance**, and **source reliability**, then filtered by adaptive density profiles (`rural`, `urban`, `highway`, `pedestrian`).
+- Classification refines candidates into reusable story classes (historic, architecture, natural, engineering, cultural, geographic, low-priority institutional categories). Scoring keeps **source reliability** separate from **storytelling potential**.
 - Output separates **collectible_marker** vs **regional_narration** candidates and captures source references plus licenses.
+- Reports include per-candidate score breakdowns, human-readable explanation tokens, and explicit rejection reasons (for example significance threshold, duplicate, spacing, rank cutoff).
 - Duplicate checks run against existing Miles places (stable ids, source refs, and name+distance matching), preserving existing ids/coordinates/progress.
 - The report distinguishes **source failure** from **successful zero-result searches** per source (`bySource.<source>.status` = `failed|ok`) and marks target/report coverage status as incomplete when any source fails.
 - Default behavior is dry-run reporting only; `--apply` writes an unpublished draft library file in `state/`, and refuses to apply if any source failed unless explicitly overridden with `--allow-partial-sources`.
