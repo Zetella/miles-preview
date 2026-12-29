@@ -136,9 +136,34 @@ class GeminiStructuredClient:
         self.timeout_seconds = max(1, int(timeout_seconds))
         self.thinking_by_model = thinking_by_model or {}
 
+    def _request(self, path, *, data=None):
+        request = urllib.request.Request(
+            self.api_base_url + path, method="GET" if data is None else "POST", data=data,
+            headers={"Content-Type": "application/json", "User-Agent": "MilesContentEngine/3.3.1"},
+        )
+        # urllib must not forward the key to a redirected endpoint.
+        request.add_unredirected_header("X-goog-api-key", self.api_key)
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
+                return response.read()
+        except urllib.error.HTTPError as error:
+            raise GeminiHTTPError(error.code) from None
+        except (OSError, ValueError, UnicodeError):
+            raise RuntimeError("Gemini request failed or timed out") from None
+
+    def model_metadata(self, model=None):
+        path = "/models" if model is None else "/models/" + urllib.parse.quote(model, safe="")
+        try:
+            body = json.loads(self._request(path))
+        except (ValueError, UnicodeError):
+            raise RuntimeError("Gemini returned invalid model metadata") from None
+        if not isinstance(body, dict):
+            raise RuntimeError("Gemini returned invalid model metadata")
+        return body
+
     def generate_json(self, *, model: str, prompt: str, schema: dict, temperature: float = 0.3,
                       max_output_tokens: int = 1024):
-        endpoint = f"{self.api_base_url}/models/{urllib.parse.quote(model)}:generateContent"
+        path = f"/models/{urllib.parse.quote(model, safe='')}:generateContent"
         request_payload = {
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {
@@ -150,19 +175,7 @@ class GeminiStructuredClient:
         }
         if model in self.thinking_by_model:
             request_payload["generationConfig"]["thinkingConfig"] = self.thinking_by_model[model]
-        request = urllib.request.Request(
-            endpoint, method="POST", data=json.dumps(request_payload).encode("utf-8"),
-            headers={"Content-Type": "application/json", "User-Agent": "MilesContentEngine/3.3.1",
-                     "x-goog-api-key": self.api_key},
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
-                raw = response.read()
-        except urllib.error.HTTPError as error:
-            # Never print provider bodies/URLs; they may echo credentials or input.
-            raise GeminiHTTPError(error.code) from None
-        except (OSError, urllib.error.URLError):
-            raise RuntimeError("Gemini connection failed or timed out; billing may be uncertain") from None
+        raw = self._request(path, data=json.dumps(request_payload).encode("utf-8"))
         try:
             body = json.loads(raw)
             if not isinstance(body, dict):
