@@ -1,11 +1,12 @@
 """Command line: python3 -m miles_content <command>. Offline only; makes no paid or network calls."""
 
 import argparse
+import copy
 import json
 import sys
 from pathlib import Path
 
-from . import discovery, jobs as jobs_module, legacy, publish as publish_module, schema
+from . import discovery, jobs as jobs_module, legacy, phase3a, publish as publish_module, schema
 from .budget import Budget, MICRO
 from .config import load_config
 
@@ -103,6 +104,85 @@ def cmd_discover(args):
         print("report", args.out)
 
 
+def cmd_phase3a(args):
+    config = load_config()
+    lib = legacy.import_legacy(args.root)
+    if args.discovery_report:
+        report = json.loads(Path(args.discovery_report).read_text("utf-8"))
+    else:
+        if not args.discovery_config:
+            raise ValueError("phase3a needs --discovery-report or --discovery-config")
+        discover_config = discovery.load_discovery_config(args.discovery_config)
+        report = discovery.discover_candidates(lib, discover_config, dry_run=True)
+    proposed_places = report.get("proposedPlaces", [])
+    if args.max_places is not None:
+        proposed_places = proposed_places[:max(0, int(args.max_places))]
+    cache = phase3a.ResearchCache(STATE / "research-cache")
+    review_queue = phase3a.ReviewQueue(STATE / "review-queue.json")
+    store = jobs_module.JobStore(STATE / "jobs.json")
+    results = []
+    draft_narrations = []
+    base_places = {p["id"]: p for p in lib["places"]}
+    for candidate in proposed_places:
+        place = base_places.get(candidate["id"], candidate)
+        result = phase3a.run_phase3a_for_place(
+            place,
+            config=config,
+            cache=cache,
+            review_queue=review_queue,
+            jobs=store,
+            preferred_duration=args.preferred_duration,
+        )
+        phase3a.apply_phase3a_result_to_place(place, result)
+        results.append({
+            "placeId": result.place_id,
+            "researchStatus": result.research_status,
+            "qualification": result.qualification,
+            "narrationDrafts": [n["id"] for n in result.narrations],
+            "queuedForReview": result.queued_for_review,
+        })
+        draft_narrations.extend(result.narrations)
+    output = {
+        "createdAt": phase3a._utc_now(),
+        "phase": "3a",
+        "placesProcessed": len(results),
+        "narrationDrafts": len(draft_narrations),
+        "results": results,
+    }
+    if args.out:
+        publish_module.atomic_write(Path(args.out), (json.dumps(output, indent=2) + "\n").encode("utf-8"))
+    if args.apply:
+        merged = copy.deepcopy(lib)
+        by_id = {p["id"]: p for p in merged["places"]}
+        for candidate in proposed_places:
+            pid = candidate["id"]
+            if pid not in by_id:
+                merged["places"].append(candidate)
+                by_id[pid] = merged["places"][-1]
+        for item in results:
+            pid = item["placeId"]
+            place = by_id.get(pid)
+            if place is None:
+                continue
+            attrs = place.setdefault("attributes", {})
+            attrs["storyQualification"] = item["qualification"]
+            attrs["phase3aResearchStatus"] = item["researchStatus"]
+        existing_narration_ids = {n["id"] for n in merged["narrations"]}
+        for narration in draft_narrations:
+            if narration["id"] not in existing_narration_ids:
+                merged["narrations"].append(narration)
+                existing_narration_ids.add(narration["id"])
+        target = Path(args.apply_out or (STATE / "phase3a-library.json"))
+        publish_module.atomic_write(target, (json.dumps(merged, ensure_ascii=True, indent=1) + "\n").encode("utf-8"))
+        print(f"applied phase3a drafts -> {target}")
+    accepted_explore = sum(1 for row in results if row["qualification"]["explore"]["outcome"] == "accepted")
+    accepted_imagine = sum(1 for row in results if row["qualification"]["imagine"]["outcome"] == "accepted")
+    needs_review = sum(1 for row in results if row["queuedForReview"])
+    print(f"phase3a places={len(results)} explore_accepted={accepted_explore} imagine_accepted={accepted_imagine} review_queue={needs_review} drafts={len(draft_narrations)}")
+    if args.out:
+        print("report", args.out)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="miles_content")
     parser.add_argument("--root", default=str(REPO), help="Miles repository root")
@@ -127,6 +207,16 @@ def main(argv=None):
                    help="Allow --apply even if one or more sources fail. Default is safe refusal.")
     p.add_argument("--apply-out", help="Output file path for --apply; default content-engine/state/discovery-library.json.")
     p.set_defaults(run=cmd_discover)
+    p = sub.add_parser("phase3a")
+    p.add_argument("--discovery-config", help="Discovery config path (used when --discovery-report is omitted).")
+    p.add_argument("--discovery-report", help="Existing discovery report JSON.")
+    p.add_argument("--out", help="Where to write the Phase 3A workflow report.")
+    p.add_argument("--apply", action="store_true",
+                   help="Merge qualification and narration drafts into a local state file.")
+    p.add_argument("--apply-out", help="Output file path for --apply; default content-engine/state/phase3a-library.json.")
+    p.add_argument("--max-places", type=int, default=40, help="Maximum proposed places to process.")
+    p.add_argument("--preferred-duration", choices=("short", "standard", "extended"))
+    p.set_defaults(run=cmd_phase3a)
     args = parser.parse_args(argv)
     return args.run(args) or 0
 

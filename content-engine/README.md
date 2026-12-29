@@ -1,4 +1,4 @@
-# Miles Content Engine (Phase 1 foundation)
+# Miles Content Engine (through Phase 3A)
 
 Offline tooling for the central content schema, legacy import/export, budget ledger and job tracking.
 See `../docs/content-engine/` for architecture, roadmap and open issues.
@@ -7,7 +7,7 @@ See `../docs/content-engine/` for architecture, roadmap and open issues.
     python3 -m miles_content roundtrip
     python3 -m unittest discover -s tests -t .
 
-No command makes paid API calls. `discover` performs read-only requests to public data APIs.
+No command makes paid API calls. `discover` and `phase3a` perform read-only requests to public data APIs by default.
 
 Phase 2 adds reusable geographic discovery with public datasets (OpenStreetMap, Wikidata, Wikipedia):
 
@@ -19,6 +19,14 @@ library file in `state/` with `publication.status=draft` and `validation.status=
 Scoring separates **source reliability** from **storytelling potential**, and each candidate
 includes human-readable scoring explanations and rejection reasons.
 
+Phase 3A adds automated qualification, factual research caching, draft narration generation,
+claim validation, and review-queue routing:
+
+    python3 -m miles_content phase3a --discovery-report state/thomaston-discovery.json --out state/thomaston-phase3a.json
+
+`phase3a` keeps outputs in draft state, validates narration claims against retained research evidence,
+flags unsupported/conflicting content, and separates Explore vs Imagine qualification outcomes.
+
 ## Google Cloud Shell quick start (exact commands)
 
 Clone fresh:
@@ -27,6 +35,7 @@ Clone fresh:
     cd miles-preview/content-engine
     python3 -m unittest discover -s tests -t .
     python3 -m miles_content discover --config discovery-pilots/thomaston-ga.json --out state/thomaston-discovery.json
+    python3 -m miles_content phase3a --discovery-report state/thomaston-discovery.json --out state/thomaston-phase3a.json
 
 Update an existing clone:
 
@@ -37,6 +46,7 @@ Update an existing clone:
     cd content-engine
     python3 -m unittest discover -s tests -t .
     python3 -m miles_content discover --config discovery-pilots/thomaston-ga.json --out state/thomaston-discovery.json
+    python3 -m miles_content phase3a --discovery-report state/thomaston-discovery.json --out state/thomaston-phase3a.json
 
 ## Inspecting the discovery report
 
