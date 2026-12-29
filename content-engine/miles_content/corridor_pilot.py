@@ -10,7 +10,7 @@ import math
 import sys
 from pathlib import Path
 
-from . import discovery, legacy, playable_pilot as pilot
+from . import corridor_editorial, discovery, legacy, playable_pilot as pilot
 from .budget import Budget, BudgetError, estimate_micro_usd
 from .audio_keys import GEMINI_PROFILE
 from .config import load_config
@@ -312,12 +312,19 @@ def build(folder, route, *, audio=False):
 
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("command",choices=("prepare","generate","build"))
+    p.add_argument("command",choices=("prepare","generate","build","reassess","regenerate"))
     p.add_argument("--allow-partial",action="store_true",help="Plan from successful sources even in partially covered sections (preview only).")
     p.add_argument("--live",action="store_true",help="Explicitly authorize paid Gemini text generation; config gate also required.")
     p.add_argument("--batch",type=int,choices=range(1,6),default=5)
     p.add_argument("--audio",action="store_true",help="Request up to ten missing premium recordings; config and interactive authorization required.")
+    p.add_argument("--narration-id", help="Exact flagged draft ID for targeted regeneration.")
+    p.add_argument("--authorize-paid-generation", action="store_true",
+                   help="Explicitly authorize paid targeted regeneration.")
     args=p.parse_args(argv)
+    if args.command in ("reassess", "regenerate"):
+        if args.command == "regenerate" and not args.narration_id:
+            p.error("regenerate requires --narration-id")
+        return corridor_editorial.main(args, FOLDER/"live.json")
     route=extract_route((ROOT/"index.html").read_text("utf-8"))
     if args.command=="prepare":
         prepare(FOLDER,route,args.allow_partial)

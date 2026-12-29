@@ -329,3 +329,25 @@ After checking the preview, the owner can explicitly commit and push the single
 HTML file for GitHub Pages (no automatic publication). Restore paid calls to
 disabled when done. If the file exceeds 85 MB the builder stops; a future asset
 packaging step is needed before expanding it further.
+### Reassess existing I-75 drafts
+
+From `content-engine/` in the Cloud Shell checkout containing the live report:
+
+    python3 -m miles_content.corridor_pilot reassess
+
+This prints a free, deterministic reassessment of flagged drafts from
+`state/corridor-i75/live.json`, including their IDs and prior issues. Passing
+the offline checks does not approve a draft or clear prior model-review
+findings. The report, approvals and checkpoints are left intact.
+
+To request a replacement for one flagged, unpublished draft, explicitly
+authorize paid calls in the config and select its full narration ID:
+
+    python3 -m miles_content.corridor_pilot regenerate --narration-id '<id from reassess>' --authorize-paid-generation
+
+This is a paid command. It uses the shared budget guard, saved Explore
+evidence or the saved Imagine interpretation and canon reconstructed from
+approved stories in the report. It prints a separate replacement proposal
+for review. It does not advance the corridor, replace the saved draft,
+synthesize audio, or publish. Reconcile uncertain charges through the
+existing ledger recovery workflow before retrying a failed paid call.

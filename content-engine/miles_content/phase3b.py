@@ -227,19 +227,19 @@ class MockImagineNarrationProvider:
         perspective = request["perspective"]
         place_name = interp["fictionalPlaceName"]
         tone = _pick(_seed_int(world["id"], place["id"], perspective), [
-            "Keep your eyes up for details",
-            "You can feel old stories clinging to the route",
-            "This stretch rewards travelers who listen closely",
+            "The residents still tell that story over supper",
+            "The details change with each telling",
+            "Locals still debate how much of the tale to believe",
         ])
         nearby = ""
         if interp.get("nearbyGeographicRelationships"):
             rel = interp["nearbyGeographicRelationships"][0]
             nearby = f" Nearby, {rel['relation']} toward {rel['toFictionalName']}."
         lead = {
-            "traveler": f"As you pass {place_name},",
+            "traveler": f"At {place_name},",
             "chronicler": f"The road ledger calls this place {place_name},",
             "local_guide": f"Locals around here still call it {place_name},",
-        }.get(perspective, f"As you pass {place_name},")
+        }.get(perspective, f"At {place_name},")
         words = {
             "short": f"{lead} {interp['storytellingAngles'][0]} shapes the stop. {tone}.{nearby}",
             "standard": (
