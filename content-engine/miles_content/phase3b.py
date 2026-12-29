@@ -92,6 +92,11 @@ def _world_template(archetype: str, *, world_id: str, name: str, version: int = 
             "characters": {},
             "factions": {},
             "territories": {},
+            "canon": {"places": {}, "characters": {}, "factions": {}, "territories": {}, "eventTimeline": []},
+            "namespaces": {
+                "mock": {"places": {}, "characters": {}, "factions": {}, "territories": {}, "eventTimeline": []},
+                "live": {"places": {}, "characters": {}, "factions": {}, "territories": {}, "eventTimeline": []},
+            },
             "eventTimeline": [],
         },
     }
@@ -276,7 +281,8 @@ def _world_config_digest(world: dict) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:20]
 
 
-def interpretation_cache_key(*, place: dict, world: dict, variant: str, perspective: str) -> str:
+def interpretation_cache_key(*, place: dict, world: dict, variant: str, perspective: str,
+                             provider_id: str, generation_mode: str) -> str:
     payload = json.dumps({
         "placeId": place.get("id"),
         "placeLocation": place.get("location"),
@@ -284,18 +290,23 @@ def interpretation_cache_key(*, place: dict, world: dict, variant: str, perspect
         "worldVersion": world.get("version"),
         "variant": variant,
         "perspective": perspective,
+        "providerId": provider_id,
+        "generationMode": generation_mode,
         "worldDigest": _world_config_digest(world),
     }, sort_keys=True)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:20]
 
 
-def narration_cache_key(*, place: dict, world: dict, variant: str, perspective: str) -> str:
+def narration_cache_key(*, place: dict, world: dict, variant: str, perspective: str,
+                        provider_id: str, generation_mode: str) -> str:
     payload = json.dumps({
         "placeId": place.get("id"),
         "worldId": world.get("id"),
         "worldVersion": world.get("version"),
         "variant": variant,
         "perspective": perspective,
+        "providerId": provider_id,
+        "generationMode": generation_mode,
         "worldDigest": _world_config_digest(world),
     }, sort_keys=True)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:20]
@@ -353,10 +364,14 @@ def _standard_vocabulary(world: dict) -> list[str]:
     return deduped
 
 
-def detect_lore_contradictions(world: dict, interpretation: dict) -> list[dict]:
+def detect_lore_contradictions(world: dict, interpretation: dict, *, generation_mode: str = "mock") -> list[dict]:
     memory = world.get("memory") or {}
+    namespaces = memory.get("namespaces") or {}
+    memory_scope = namespaces.get(generation_mode) or memory
     contradictions = []
-    place_memory = (memory.get("places") or {}).get(interpretation["placeId"])
+    place_space = memory_scope.get("places") or memory.get("places") or {}
+    char_memory = memory_scope.get("characters") or memory.get("characters") or {}
+    place_memory = place_space.get(interpretation["placeId"])
     if place_memory:
         for field in ("fictionalPlaceName", "locationClassification"):
             prev = place_memory.get(field)
@@ -368,7 +383,6 @@ def detect_lore_contradictions(world: dict, interpretation: dict) -> list[dict]:
                     "previous": prev,
                     "current": curr,
                 })
-    char_memory = memory.get("characters") or {}
     for char in interpretation.get("importantCharacters", []):
         old = char_memory.get(char["name"])
         if not old:
@@ -383,12 +397,14 @@ def detect_lore_contradictions(world: dict, interpretation: dict) -> list[dict]:
     return contradictions
 
 
-def _update_world_memory(world: dict, interpretation: dict):
+def _update_world_memory(world: dict, interpretation: dict, *, generation_mode: str = "mock"):
     memory = world.setdefault("memory", {})
-    places = memory.setdefault("places", {})
-    characters = memory.setdefault("characters", {})
-    factions = memory.setdefault("factions", {})
-    territories = memory.setdefault("territories", {})
+    namespaces = memory.setdefault("namespaces", {})
+    scoped = namespaces.setdefault(generation_mode, {"places": {}, "characters": {}, "factions": {}, "territories": {}, "eventTimeline": []})
+    places = scoped.setdefault("places", {})
+    characters = scoped.setdefault("characters", {})
+    factions = scoped.setdefault("factions", {})
+    territories = scoped.setdefault("territories", {})
     places[interpretation["placeId"]] = {
         "fictionalPlaceName": interpretation["fictionalPlaceName"],
         "locationClassification": interpretation["locationClassification"],
@@ -401,6 +417,13 @@ def _update_world_memory(world: dict, interpretation: dict):
         factions[faction] = {"updatedAt": _utc_now()}
     for territory in interpretation.get("regionalAffiliations", []):
         territories[territory] = {"updatedAt": _utc_now()}
+    if generation_mode == "live":
+        memory["canon"] = copy.deepcopy(scoped)
+    if generation_mode == "mock":
+        memory["places"] = copy.deepcopy(places)
+        memory["characters"] = copy.deepcopy(characters)
+        memory["factions"] = copy.deepcopy(factions)
+        memory["territories"] = copy.deepcopy(territories)
 
 
 def _regional_affiliation(place: dict, world: dict) -> str:
@@ -466,21 +489,23 @@ def build_nearby_relationships(places: Sequence[dict], world: dict, *, max_neigh
                 "toPlaceId": other["id"],
                 "toFictionalName": _fictional_name(other, world),
                 "distanceMiles": round(miles, 3),
-                "relation": f"the road bends {round(miles, 1)} miles toward",
+                "relation": "the road bends toward",
             })
         output[place["id"]] = rows
     return output
 
 
-def _narration_id(place_id: str, world_id: str, world_version: int, variant: str, perspective: str) -> str:
+def _narration_id(place_id: str, world_id: str, world_version: int, variant: str, perspective: str,
+                  generation_mode: str) -> str:
     wid = _slugify(world_id)
-    return f"{place_id}:phase3b:{wid}:v{world_version}:{variant}:{perspective}"
+    return f"{place_id}:phase3b:{wid}:v{world_version}:{variant}:{perspective}:{generation_mode}"
 
 
-def _as_narration_record(place: dict, world: dict, variant: str, perspective: str, payload: dict, interpretation: dict) -> dict:
+def _as_narration_record(place: dict, world: dict, variant: str, perspective: str, payload: dict, interpretation: dict,
+                         generation_mode: str) -> dict:
     text = payload["text"]
     return {
-        "id": _narration_id(place["id"], world["id"], int(world["version"]), variant, perspective),
+        "id": _narration_id(place["id"], world["id"], int(world["version"]), variant, perspective, generation_mode),
         "placeId": place["id"],
         "experience": "imagine",
         "title": interpretation["fictionalPlaceName"],
@@ -493,6 +518,7 @@ def _as_narration_record(place: dict, world: dict, variant: str, perspective: st
             "worldId": world["id"],
             "worldVersion": world["version"],
             "perspective": perspective,
+            "generationMode": generation_mode,
         },
         "sources": [{
             "type": "generated",
@@ -528,13 +554,15 @@ def run_phase3b_batch(*, phase3a_report: dict, world: dict, base_places: dict[st
                       narration_cache: ImagineNarrationCache,
                       provider: ImagineNarrationProvider,
                       config: dict, jobs: Optional[JobStore] = None,
-                      variant: str = "standard", perspective: str = "traveler") -> dict:
+                      variant: str = "standard", perspective: str = "traveler",
+                      narrative_mode: str = "standalone") -> dict:
     if variant not in NARRATION_VARIANTS:
         raise ValueError(f"Unknown variant {variant!r}")
     if perspective not in PERSPECTIVES:
         raise ValueError(f"Unknown perspective {perspective!r}")
     if provider.paid and not config["safety"]["allowPaidCalls"]:
         raise PermissionError("Paid narration providers are disabled by safety.allowPaidCalls=false")
+    generation_mode = "live" if getattr(provider, "paid", False) else "mock"
 
     rows = list(phase3a_report.get("results", []))
     enriched_places = []
@@ -565,10 +593,29 @@ def run_phase3b_batch(*, phase3a_report: dict, world: dict, base_places: dict[st
     for row in rows:
         pid = row["placeId"]
         place = by_id[pid]
-        interp_key = interpretation_cache_key(place=place, world=world, variant=variant, perspective=perspective)
+        interp_key = interpretation_cache_key(
+            place=place,
+            world=world,
+            variant=variant,
+            perspective=perspective,
+            provider_id=provider.provider_id,
+            generation_mode=generation_mode,
+        )
         cached_interp = interpretation_cache.load(interp_key)
         if cached_interp is None:
-            interpretation = build_interpretation(place, world, nearby=nearby.get(pid, []))
+            if hasattr(provider, "generate_interpretation"):
+                interpretation = provider.generate_interpretation(
+                    world=world,
+                    place=place,
+                    nearby=nearby.get(pid, []),
+                    narrative_mode=narrative_mode,
+                )
+                interpretation.setdefault("placeId", place["id"])
+                interpretation.setdefault("placeName", place.get("name"))
+                interpretation.setdefault("location", place.get("location"))
+                interpretation.setdefault("nearbyGeographicRelationships", nearby.get(pid, []))
+            else:
+                interpretation = build_interpretation(place, world, nearby=nearby.get(pid, []))
             interpretation_cache.save(interp_key, interpretation)
             interp_cache_hit = False
         else:
@@ -576,7 +623,14 @@ def run_phase3b_batch(*, phase3a_report: dict, world: dict, base_places: dict[st
             interp_cache_hit = True
             counts["cacheHits"] += 1
 
-        contradictions = detect_lore_contradictions(world, interpretation)
+        contradictions = detect_lore_contradictions(world, interpretation, generation_mode=generation_mode)
+        if hasattr(provider, "assess_consistency"):
+            consistency = provider.assess_consistency(world=world, interpretation=interpretation)
+            for issue in consistency.get("issues", []):
+                contradictions.append({
+                    "type": issue.get("type") or "provider_consistency_issue",
+                    "detail": issue.get("detail") or "",
+                })
         status = _resolve_review_status(row, contradictions=contradictions)
         counts[status] += 1
         if contradictions:
@@ -585,7 +639,14 @@ def run_phase3b_batch(*, phase3a_report: dict, world: dict, base_places: dict[st
         narration_record = None
         narration_cache_hit = False
         if status == "accepted":
-            nkey = narration_cache_key(place=place, world=world, variant=variant, perspective=perspective)
+            nkey = narration_cache_key(
+                place=place,
+                world=world,
+                variant=variant,
+                perspective=perspective,
+                provider_id=provider.provider_id,
+                generation_mode=generation_mode,
+            )
             cached_narration = narration_cache.load(nkey)
             if jobs is not None:
                 jobs.submit(
@@ -606,12 +667,15 @@ def run_phase3b_batch(*, phase3a_report: dict, world: dict, base_places: dict[st
                     "interpretation": interpretation,
                     "variant": variant,
                     "perspective": perspective,
+                    "narrativeMode": narrative_mode,
                 })
                 narration_cache.save(nkey, payload)
-            narration_record = _as_narration_record(place, world, variant, perspective, payload, interpretation)
+            narration_record = _as_narration_record(
+                place, world, variant, perspective, payload, interpretation, generation_mode
+            )
             counts["generatedNarrations"] += 1
 
-        _update_world_memory(world, interpretation)
+        _update_world_memory(world, interpretation, generation_mode=generation_mode)
         result_rows.append({
             "placeId": pid,
             "placeName": place.get("name"),
@@ -624,6 +688,7 @@ def run_phase3b_batch(*, phase3a_report: dict, world: dict, base_places: dict[st
             "interpretationCacheHit": interp_cache_hit,
             "narrationCacheHit": narration_cache_hit,
             "consistencyContradictions": contradictions,
+            "generationMode": generation_mode,
             "fictionalInterpretation": interpretation,
             "narrationRecord": narration_record,
         })
@@ -634,6 +699,8 @@ def run_phase3b_batch(*, phase3a_report: dict, world: dict, base_places: dict[st
         "world": {"id": world["id"], "name": world.get("name"), "version": world.get("version"), "archetype": world.get("archetype")},
         "variant": variant,
         "perspective": perspective,
+        "narrativeMode": narrative_mode,
+        "generationMode": generation_mode,
         "counts": counts,
         "reviewReporting": {
             "accepted": counts["accepted"],

@@ -792,9 +792,14 @@ def build_generation_plan(*, popularity_score: float = 0.0, repeat_journey: bool
 def validate_narration(draft: dict, research: dict) -> dict:
     checks = []
     unsupported = []
-    fact_keys = {fact.get("claimKey") for fact in research.get("facts", [])}
+    facts = list(research.get("facts", []))
+    fact_keys = {fact.get("claimKey") for fact in facts}
+    fact_ids = {fact.get("claimId") for fact in facts}
     for claim in draft.get("claims", []):
         if claim.get("claimKey") not in fact_keys:
+            unsupported.append(claim)
+        claim_id = claim.get("claimId")
+        if claim_id and claim_id not in fact_ids:
             unsupported.append(claim)
     if research.get("conflicts"):
         checks.append("conflicting-evidence")
@@ -809,8 +814,8 @@ def validate_narration(draft: dict, research: dict) -> dict:
     return {"status": status, "checks": checks or ["facts-supported"], "unsupportedClaims": unsupported}
 
 
-def _narration_id(place_id: str, duration: str, ordinal: int = 0) -> str:
-    base = f"{place_id}:phase3a:{duration}"
+def _narration_id(place_id: str, duration: str, generation_mode: str, ordinal: int = 0) -> str:
+    base = f"{place_id}:phase3a:{duration}:{generation_mode}"
     return base if ordinal == 0 else f"{base}~{ordinal}"
 
 
@@ -871,6 +876,7 @@ def run_phase3a_for_place(place: dict, *, config: dict, cache: ResearchCache, re
         "deepening": deepening,
     }
     provider = provider or MockNarrationProvider()
+    generation_mode = "live" if getattr(provider, "paid", False) else "mock"
     if provider.paid and not config["safety"]["allowPaidCalls"]:
         raise PermissionError("Paid narration providers are disabled by safety.allowPaidCalls=false")
     narrations = []
@@ -902,14 +908,14 @@ def run_phase3a_for_place(place: dict, *, config: dict, cache: ResearchCache, re
             generated = provider.generate(request)
             validation = validate_narration(generated, research)
             narration = {
-                "id": _narration_id(place["id"], duration, len(narrations)),
+                "id": _narration_id(place["id"], duration, generation_mode, len(narrations)),
                 "placeId": place["id"],
                 "experience": "explore",
                 "title": place["name"],
                 "text": generated["text"],
                 "textSha256": schema.text_sha256(generated["text"]),
                 "language": "en-US",
-                "variant": {"edition": "phase3a", "depth": duration},
+                "variant": {"edition": "phase3a", "depth": duration, "generationMode": generation_mode},
                 "sources": [{
                     "type": "generated",
                     "ref": "phase3a",

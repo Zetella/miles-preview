@@ -23,6 +23,9 @@
 20. **Fiction is geography-linked but fact-separated.** Imagine drafts keep real place IDs/coordinates while storing world-specific fictional interpretations and never altering factual Explore content.
 21. **Consistency uses persistent memory + contradiction checks.** Recurring entities and place-level lore are tracked per world and validated for contradictions before accepting new Imagine drafts.
 22. **Manual review reporting must reflect needs-review outcomes.** Phase 3B reports manual-review requirements independently of queue dedupe state to avoid false zero-review summaries.
+23. **Paid generation requires two-step authorization.** Config (`safety.allowPaidCalls`) and runtime (`--authorize-paid-generation`) must both be explicit before any live paid call.
+24. **Structured output is mandatory for live providers.** Gemini responses must be JSON-schema constrained and validated before use.
+25. **Mock and live outputs must stay isolated.** Cache keys and world memory namespaces include generation mode/provider; only live generation updates production canon.
 
 ## Unresolved architectural issues (resolve before Phase 2/3)
 1. **Array-index coupling in `index.html`.** Marker photos (`credits.tsv`), embedded recordings (`recordings[p.i+1]`) and route stops use `D.sites` indexes. Inserting or reordering sites would break them; new sites must be appended until Phase 3 removes the coupling.
@@ -45,3 +48,4 @@
 18. **Reliability and story value are scored separately.** A source can be trustworthy but still low storytelling value (for example ordinary administrative entities), so rank uses distinct source-reliability and storytelling-potential components.
 19. **Low-priority institutional defaults.** Ordinary schools, administrative organizations, radio stations, utility structures and cemeteries start with reduced priority unless additional significance evidence appears.
 20. **World memory store is local JSON state.** Current Phase 3B persistence is file-backed under `content-engine/state/`; moving to a hosted transactional store is deferred with the same world/version and cache-key semantics.
+21. **Gemini model and pricing drift is external.** Model IDs and token pricing are configurable in `engine.config.json` and must be refreshed against official docs before live pilots.

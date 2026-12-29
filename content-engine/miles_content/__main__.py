@@ -1,14 +1,25 @@
-"""Command line: python3 -m miles_content <command>. Offline only; makes no paid or network calls."""
+"""Command line: python3 -m miles_content <command>.
+
+Default behavior is offline/mock. Paid provider calls require explicit runtime authorization.
+"""
 
 import argparse
 import copy
 import json
+import os
 import sys
 from pathlib import Path
 
 from . import discovery, jobs as jobs_module, legacy, phase3a, phase3b, publish as publish_module, schema
 from .budget import Budget, MICRO
 from .config import load_config
+from .phase3c_provider import (
+    GeminiExploreNarrationProvider,
+    GeminiImagineProvider,
+    GeminiPaidGuard,
+    GeminiStoryAssessmentProvider,
+    GeminiStructuredClient,
+)
 
 REPO = Path(__file__).resolve().parents[2]
 STATE = Path(__file__).resolve().parents[1] / "state"
@@ -16,6 +27,81 @@ STATE = Path(__file__).resolve().parents[1] / "state"
 
 def _usd(micro):
     return f"${micro / MICRO:.4f}"
+
+
+def _require_live_provider_args(args):
+    if args.provider != "gemini":
+        return
+    if not os.environ.get("GEMINI_API_KEY"):
+        raise ValueError("GEMINI_API_KEY is required for provider=gemini.")
+    if not args.authorize_paid_generation:
+        raise ValueError("provider=gemini requires --authorize-paid-generation.")
+
+
+def _gemini_components(config: dict, *, stage_name: str, authorize_paid_generation: bool):
+    gemini_cfg = ((config.get("phase3c") or {}).get("gemini") or {})
+    models = gemini_cfg.get("models") or {}
+    api_base_url = gemini_cfg.get("apiBaseUrl") or "https://generativelanguage.googleapis.com/v1beta"
+    timeout_seconds = int(gemini_cfg.get("timeoutSeconds") or 45)
+    api_key = os.environ.get("GEMINI_API_KEY")
+    if not api_key:
+        raise ValueError("GEMINI_API_KEY is required for Gemini provider.")
+    budget = Budget(STATE / "budget.json", config)
+    client = GeminiStructuredClient(api_key=api_key, api_base_url=api_base_url, timeout_seconds=timeout_seconds)
+    guard = GeminiPaidGuard(
+        config=config,
+        budget=budget,
+        authorize_paid_generation=authorize_paid_generation,
+        stage_name=stage_name,
+    )
+    return {
+        "client": client,
+        "guard": guard,
+        "models": models,
+        "budget": budget,
+    }
+
+
+def _estimate_phase3c_pilot_cost(config: dict, *, explore_count: int, imagine_count: int) -> dict:
+    gemini_cfg = ((config.get("phase3c") or {}).get("gemini") or {})
+    rates = gemini_cfg.get("pricingByModel") or {}
+    models = gemini_cfg.get("models") or {}
+
+    def rates_for(model_name: str):
+        return rates.get(model_name) or rates.get("default") or {"inputUsdPerMillionTokens": 1.5, "outputUsdPerMillionTokens": 7.5}
+
+    # Conservative planning assumptions for preview-only estimates.
+    assumptions = {
+        "assessment": {"in": 2200, "out": 320, "count": explore_count},
+        "exploreNarration": {"in": 1400, "out": 280, "count": explore_count},
+        "imagineWorldbuilding": {"in": 2400, "out": 700, "count": imagine_count},
+        "worldConsistency": {"in": 1400, "out": 220, "count": imagine_count},
+        "imagineNarration": {"in": 1700, "out": 360, "count": imagine_count},
+    }
+    rows = []
+    total_micro = 0
+    for task_key, meta in assumptions.items():
+        model = models.get(task_key) or models.get("assessment") or "gemini-2.5-flash"
+        r = rates_for(model)
+        per_request_usd = ((meta["in"] / 1_000_000.0) * float(r["inputUsdPerMillionTokens"])) + (
+            (meta["out"] / 1_000_000.0) * float(r["outputUsdPerMillionTokens"])
+        )
+        subtotal_micro = int(per_request_usd * MICRO * meta["count"])
+        total_micro += subtotal_micro
+        rows.append({
+            "task": task_key,
+            "model": model,
+            "requestCount": meta["count"],
+            "assumedInputTokensPerRequest": meta["in"],
+            "assumedOutputTokensPerRequest": meta["out"],
+            "estimatedSubtotalUsd": round(subtotal_micro / MICRO, 6),
+        })
+    return {
+        "exploreCount": explore_count,
+        "imagineCount": imagine_count,
+        "lineItems": rows,
+        "estimatedTotalUsd": round(total_micro / MICRO, 6),
+    }
 
 
 def cmd_validate(args):
@@ -106,6 +192,7 @@ def cmd_discover(args):
 
 def cmd_phase3a(args):
     config = load_config()
+    _require_live_provider_args(args)
     lib = legacy.import_legacy(args.root)
     if args.discovery_report:
         report = json.loads(Path(args.discovery_report).read_text("utf-8"))
@@ -121,6 +208,25 @@ def cmd_phase3a(args):
     store = jobs_module.JobStore(STATE / "jobs.json")
     base_places = {p["id"]: p for p in lib["places"]}
     candidates = [base_places.get(candidate["id"], candidate) for candidate in proposed_places]
+    narration_provider = None
+    assessment_provider = None
+    if args.provider == "gemini":
+        gemini = _gemini_components(
+            config,
+            stage_name="phase3a",
+            authorize_paid_generation=args.authorize_paid_generation,
+        )
+        models = gemini["models"]
+        narration_provider = GeminiExploreNarrationProvider(
+            client=gemini["client"],
+            guard=gemini["guard"],
+            model=models.get("exploreNarration") or models.get("assessment") or "gemini-2.5-flash",
+        )
+        assessment_provider = GeminiStoryAssessmentProvider(
+            client=gemini["client"],
+            guard=gemini["guard"],
+            model=models.get("assessment") or "gemini-2.5-flash",
+        )
     workflow = phase3a.run_phase3a_batch(
         candidates,
         config=config,
@@ -128,6 +234,8 @@ def cmd_phase3a(args):
         assessment_cache=assessment_cache,
         review_queue=review_queue,
         jobs=store,
+        narration_provider=narration_provider,
+        assessment_provider=assessment_provider,
         preferred_duration=args.preferred_duration,
         max_places=args.max_places,
     )
@@ -161,7 +269,8 @@ def cmd_phase3a(args):
     output = {
         "createdAt": phase3a._utc_now(),
         "phase": "3a.1",
-        "assessmentLayer": "provider-independent-batch",
+        "assessmentLayer": "gemini-structured" if args.provider == "gemini" else "provider-independent-batch",
+        "provider": args.provider,
         "placesProcessed": len(results),
         "placesSkipped": len(skipped),
         "placesDeferred": len(deferred),
@@ -206,6 +315,7 @@ def cmd_phase3a(args):
 
 def cmd_phase3b(args):
     config = load_config()
+    _require_live_provider_args(args)
     lib = legacy.import_legacy(args.root)
     phase3a_report = json.loads(Path(args.phase3a_report).read_text("utf-8"))
     discovery_places = {}
@@ -230,6 +340,21 @@ def cmd_phase3b(args):
     interpretation_cache = phase3b.FictionInterpretationCache(state_dir / "imagine-interp-cache")
     narration_cache = phase3b.ImagineNarrationCache(state_dir / "imagine-narration-cache")
     store = jobs_module.JobStore(state_dir / "jobs.json")
+    provider = phase3b.MockImagineNarrationProvider()
+    if args.provider == "gemini":
+        gemini = _gemini_components(
+            config,
+            stage_name="phase3b",
+            authorize_paid_generation=args.authorize_paid_generation,
+        )
+        models = gemini["models"]
+        provider = GeminiImagineProvider(
+            client=gemini["client"],
+            guard=gemini["guard"],
+            world_model=models.get("imagineWorldbuilding") or "gemini-2.5-pro",
+            narration_model=models.get("imagineNarration") or models.get("assessment") or "gemini-2.5-flash",
+            consistency_model=models.get("worldConsistency") or models.get("assessment") or "gemini-2.5-flash",
+        )
     base_places = {p["id"]: p for p in lib["places"]}
     base_places.update(discovery_places)
     report = phase3b.run_phase3b_batch(
@@ -238,11 +363,12 @@ def cmd_phase3b(args):
         base_places=base_places,
         interpretation_cache=interpretation_cache,
         narration_cache=narration_cache,
-        provider=phase3b.MockImagineNarrationProvider(),
+        provider=provider,
         config=config,
         jobs=store,
         variant=args.variant,
         perspective=args.perspective,
+        narrative_mode=args.narrative_mode,
     )
     world_store.save(world)
     if args.out:
@@ -265,6 +391,7 @@ def cmd_phase3b(args):
                 imagine_by_world = attrs.setdefault("imagineWorlds", {})
                 imagine_by_world[world["id"]] = {
                     "worldVersion": world.get("version"),
+                    "generationMode": report.get("generationMode", "mock"),
                     "fictionalPlaceName": interpretation.get("fictionalPlaceName"),
                     "locationClassification": interpretation.get("locationClassification"),
                     "regionalAffiliations": interpretation.get("regionalAffiliations", []),
@@ -292,6 +419,124 @@ def cmd_phase3b(args):
             manual=review["requires_manual_review"],
             drafts=counts["generatedNarrations"],
             cache=counts["cacheHits"],
+        )
+    )
+
+
+def cmd_phase3c_pilot(args):
+    config = load_config()
+    phase3a_report = json.loads(Path(args.phase3a_report).read_text("utf-8"))
+    discovery_report = json.loads(Path(args.discovery_report).read_text("utf-8"))
+    results = list(phase3a_report.get("results", []))
+    limits = (config.get("phase3c") or {}).get("strictPilotLimits") or {}
+    explore_limit = min(int(limits.get("maxExploreDiscoveries", 5)), int(args.max_explore))
+    imagine_limit = min(int(limits.get("maxImagineDiscoveries", 5)), int(args.max_imagine))
+
+    explore_rows = [r for r in results if (((r.get("assessment") or {}).get("explore") or {}).get("outcome") == "accepted")][:explore_limit]
+    imagine_rows = [r for r in results if (((r.get("assessment") or {}).get("imagine") or {}).get("outcome") == "accepted")][:imagine_limit]
+    estimate = _estimate_phase3c_pilot_cost(config, explore_count=len(explore_rows), imagine_count=len(imagine_rows))
+    pilot = {
+        "createdAt": phase3a._utc_now(),
+        "phase": "3c",
+        "mode": "preview" if not args.run_live else "live",
+        "provider": args.provider,
+        "selectedExplorePlaceIds": [r["placeId"] for r in explore_rows],
+        "selectedImaginePlaceIds": [r["placeId"] for r in imagine_rows],
+        "costEstimate": estimate,
+    }
+
+    if args.run_live:
+        _require_live_provider_args(args)
+        if args.provider != "gemini":
+            raise ValueError("--run-live currently supports --provider gemini only.")
+        lib = legacy.import_legacy(args.root)
+        places = {p["id"]: p for p in lib["places"]}
+        for place in discovery_report.get("proposedPlaces", []):
+            places.setdefault(place["id"], place)
+        gemini = _gemini_components(
+            config,
+            stage_name="phase3c-pilot",
+            authorize_paid_generation=args.authorize_paid_generation,
+        )
+        models = gemini["models"]
+        narration_provider = GeminiExploreNarrationProvider(
+            client=gemini["client"],
+            guard=gemini["guard"],
+            model=models.get("exploreNarration") or models.get("assessment") or "gemini-2.5-flash",
+        )
+        assessment_provider = GeminiStoryAssessmentProvider(
+            client=gemini["client"],
+            guard=gemini["guard"],
+            model=models.get("assessment") or "gemini-2.5-flash",
+        )
+        explore_out = []
+        research_cache = phase3a.ResearchCache(STATE / "research-cache")
+        review_queue = phase3a.ReviewQueue(STATE / "review-queue.json")
+        jobs = jobs_module.JobStore(STATE / "jobs.json")
+        for row in explore_rows:
+            pid = row["placeId"]
+            place = places.get(pid)
+            if not place:
+                continue
+            result = phase3a.run_phase3a_for_place(
+                place,
+                config=config,
+                cache=research_cache,
+                review_queue=review_queue,
+                jobs=jobs,
+                provider=narration_provider,
+                preferred_duration="standard",
+                assessment_provider=assessment_provider,
+                assessment_cache=phase3a.AssessmentCache(STATE / "assessment-cache"),
+            )
+            explore_out.append({
+                "placeId": pid,
+                "exploreOutcome": result.qualification["explore"]["outcome"],
+                "imagineOutcome": result.qualification["imagine"]["outcome"],
+                "narrationDraftIds": [n["id"] for n in result.narrations],
+                "reviewReasons": result.review_reasons,
+            })
+
+        world_store = phase3b.WorldStore(STATE / "worlds")
+        world = world_store.get_or_create(args.world_id, archetype=args.world_archetype, name=args.world_name, version=args.world_version)
+        imagine_provider = GeminiImagineProvider(
+            client=gemini["client"],
+            guard=gemini["guard"],
+            world_model=models.get("imagineWorldbuilding") or "gemini-2.5-pro",
+            narration_model=models.get("imagineNarration") or models.get("assessment") or "gemini-2.5-flash",
+            consistency_model=models.get("worldConsistency") or models.get("assessment") or "gemini-2.5-flash",
+        )
+        subset_report = {"results": imagine_rows}
+        imagine_result = phase3b.run_phase3b_batch(
+            phase3a_report=subset_report,
+            world=world,
+            base_places=places,
+            interpretation_cache=phase3b.FictionInterpretationCache(STATE / "imagine-interp-cache"),
+            narration_cache=phase3b.ImagineNarrationCache(STATE / "imagine-narration-cache"),
+            provider=imagine_provider,
+            config=config,
+            jobs=jobs,
+            variant="standard",
+            perspective="traveler",
+            narrative_mode=args.narrative_mode,
+        )
+        world_store.save(world)
+        pilot["live"] = {
+            "explore": explore_out,
+            "imagine": imagine_result,
+        }
+
+    if args.out:
+        publish_module.atomic_write(Path(args.out), (json.dumps(pilot, indent=2) + "\n").encode("utf-8"))
+        print("report", args.out)
+
+    print(
+        "phase3c-pilot mode={mode} provider={provider} explore={explore} imagine={imagine} estimated_usd={usd}".format(
+            mode=pilot["mode"],
+            provider=pilot["provider"],
+            explore=len(pilot["selectedExplorePlaceIds"]),
+            imagine=len(pilot["selectedImaginePlaceIds"]),
+            usd=pilot["costEstimate"]["estimatedTotalUsd"],
         )
     )
 
@@ -329,6 +574,10 @@ def main(argv=None):
     p.add_argument("--apply-out", help="Output file path for --apply; default content-engine/state/phase3a-library.json.")
     p.add_argument("--max-places", type=int, default=40, help="Maximum proposed places to process.")
     p.add_argument("--preferred-duration", choices=("short", "standard", "extended"))
+    p.add_argument("--provider", choices=("mock", "gemini"), default="mock",
+                   help="Narration/assessment provider. Default is mock.")
+    p.add_argument("--authorize-paid-generation", action="store_true",
+                   help="Required for paid live Gemini generation.")
     p.set_defaults(run=cmd_phase3a)
     p = sub.add_parser("phase3b")
     p.add_argument("--phase3a-report", required=True, help="Existing Phase 3A.1 report JSON.")
@@ -343,10 +592,33 @@ def main(argv=None):
     p.add_argument("--world-bible", help="Optional JSON file merged into world bible.")
     p.add_argument("--variant", default="standard", choices=phase3b.NARRATION_VARIANTS)
     p.add_argument("--perspective", default="traveler", choices=phase3b.PERSPECTIVES)
+    p.add_argument("--narrative-mode", default="standalone", choices=("standalone", "curated_tour"))
+    p.add_argument("--provider", choices=("mock", "gemini"), default="mock",
+                   help="Imagine provider. Default is mock.")
+    p.add_argument("--authorize-paid-generation", action="store_true",
+                   help="Required for paid live Gemini generation.")
     p.add_argument("--apply", action="store_true",
                    help="Merge Imagine drafts into a local state library file (never publishes).")
     p.add_argument("--apply-out", help="Output file path for --apply; default content-engine/state/phase3b-library.json.")
     p.set_defaults(run=cmd_phase3b)
+    p = sub.add_parser("phase3c-pilot")
+    p.add_argument("--phase3a-report", required=True, help="Phase 3A.1 report JSON.")
+    p.add_argument("--discovery-report", required=True, help="Discovery report JSON with place metadata.")
+    p.add_argument("--out", help="Where to write the pilot report JSON.")
+    p.add_argument("--provider", choices=("mock", "gemini"), default="mock")
+    p.add_argument("--run-live", action="store_true",
+                   help="Execute live paid provider calls for selected pilot places.")
+    p.add_argument("--authorize-paid-generation", action="store_true",
+                   help="Required when running live paid provider calls.")
+    p.add_argument("--max-explore", type=int, default=5)
+    p.add_argument("--max-imagine", type=int, default=5)
+    p.add_argument("--world-id", default=phase3b.DEFAULT_WORLD_ID)
+    p.add_argument("--world-name")
+    p.add_argument("--world-version", type=int, default=1)
+    p.add_argument("--world-archetype", default="custom",
+                   choices=("medieval_kingdoms", "enchanted_realms", "steam_and_sorcery", "ancient_realms", "custom"))
+    p.add_argument("--narrative-mode", default="standalone", choices=("standalone", "curated_tour"))
+    p.set_defaults(run=cmd_phase3c_pilot)
     args = parser.parse_args(argv)
     return args.run(args) or 0
 
