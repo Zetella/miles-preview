@@ -28,7 +28,7 @@ def read_json(path):
     return json.loads(Path(path).read_text("utf-8"))
 
 
-def approved_stories(report, discovery):
+def approved_stories(report, discovery, *, cap=CAP):
     if (report.get("phase"), report.get("mode"), report.get("provider")) != ("3c.2", "live", "gemini"):
         raise ValueError("Use a live Gemini Phase 3C.2 editorial pilot report.")
     places = {p["id"]: p for p in discovery["proposedPlaces"]}
@@ -67,8 +67,8 @@ def approved_stories(report, discovery):
         seen.add((pid, experience))
         rows.append({"id": pid, "experience": experience, "name": p["name"], "title": n["title"],
                      "location": loc, "text": text})
-    if len(rows) > CAP:
-        raise ValueError("Pilot exceeds ten stories")
+    if len(rows) > cap:
+        raise ValueError("Pilot exceeds story cap")
     if not rows:
         raise ValueError("No approved live stories to test.")
     return rows
@@ -114,7 +114,7 @@ def load_synthesizer():
     return module
 
 
-def generate_audio(rows, config, budget, state=STATE, provider=None):
+def generate_audio(rows, config, budget, state=STATE, provider=None, *, scope="4a-audio", max_requests=10):
     if not config["safety"]["allowPaidCalls"]:
         raise PermissionError("Paid calls disabled. No synthesis attempted.")
     pending = {logical_id(r): r for r in rows if checked_audio(r, budget, state) is None}
@@ -135,7 +135,7 @@ def generate_audio(rows, config, budget, state=STATE, provider=None):
             continue
         job = logical + ":" + uuid.uuid4().hex
         estimate = estimates[logical]
-        budget.reserve(job, estimate, background=False, logical_id=logical, scope="4a-audio", max_requests=10)
+        budget.reserve(job, estimate, background=False, logical_id=logical, scope=scope, max_requests=max_requests)
         print("Generating premium audio:", row["name"], flush=True)
         try:
             data = provider.synthesize({"id": row["id"], "text": row["text"]}, project, token)
