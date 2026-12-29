@@ -10,6 +10,7 @@ import fcntl
 import json
 import os
 import sys
+from urllib.parse import urlsplit
 from pathlib import Path
 
 from . import discovery, jobs as jobs_module, legacy, phase3a, phase3b, publish as publish_module, schema, editorial
@@ -17,6 +18,7 @@ from .budget import Budget, BudgetError, MICRO
 from .config import load_config
 from .phase3c_provider import (
     GeminiExploreNarrationProvider,
+    GeminiHTTPError,
     GeminiImagineProvider,
     GeminiPaidGuard,
     GeminiStoryAssessmentProvider,
@@ -40,17 +42,74 @@ def _require_live_provider_args(args):
         raise ValueError("provider=gemini requires --authorize-paid-generation.")
 
 
+def _gemini_client(gemini_cfg):
+    api_key = os.environ.get("GEMINI_API_KEY", "")
+    if not api_key.strip():
+        raise ValueError("Export GEMINI_API_KEY in this shell. GOOGLE_API_KEY is not used by Miles.")
+    if any(not 33 <= ord(char) <= 126 for char in api_key) or any(char in api_key for char in ("'", '"')):
+        raise ValueError("GEMINI_API_KEY contains whitespace, quotes or invalid characters. Re-export the key.")
+    base_url = gemini_cfg.get("apiBaseUrl") or "https://generativelanguage.googleapis.com/v1beta"
+    try:
+        endpoint = urlsplit(base_url)
+        timeout = int(gemini_cfg.get("timeoutSeconds") or 45)
+        if (endpoint.scheme != "https" or not endpoint.hostname or endpoint.username is not None
+                or endpoint.query or endpoint.fragment):
+            raise ValueError
+    except (TypeError, ValueError, AttributeError):
+        raise ValueError("Check Gemini apiBaseUrl (HTTPS without credentials or query) and timeoutSeconds.") from None
+    return GeminiStructuredClient(
+        api_key=api_key,
+        api_base_url=base_url,
+        timeout_seconds=timeout,
+        thinking_by_model=gemini_cfg.get("thinkingByModel"),
+    )
+
+
+def cmd_gemini_auth_check(args):
+    gemini_cfg = (load_config().get("phase3c") or {}).get("gemini") or {}
+    models = gemini_cfg.get("models") or {}
+    assessment = models.get("assessment") or "gemini-2.5-flash"
+    explore_narration = models.get("exploreNarration") or assessment
+    world_consistency = models.get("worldConsistency") or assessment
+    tasks = {
+        "assessment": assessment,
+        "exploreEditorialReview": models.get("assessment") or explore_narration,
+        "imagineEditorialReview": models.get("assessment") or world_consistency,
+        "exploreNarration": explore_narration,
+        "imagineWorldbuilding": models.get("imagineWorldbuilding") or "gemini-2.5-pro",
+        "imagineNarration": models.get("imagineNarration") or assessment,
+        "worldConsistency": world_consistency,
+    }
+    try:
+        client = _gemini_client(gemini_cfg)
+        if not isinstance(client.model_metadata().get("models"), list):
+            raise RuntimeError("Gemini returned an invalid model list.")
+    except (ValueError, RuntimeError) as error:
+        print(f"Gemini model list check failed: {error}", file=sys.stderr)
+        return 1
+
+    print("Gemini model list accessible using exported GEMINI_API_KEY.")
+    available = True
+    for model in dict.fromkeys(tasks.values()):
+        labels = ", ".join(task for task, configured in tasks.items() if configured == model)
+        try:
+            methods = client.model_metadata(model).get("supportedGenerationMethods")
+            if not isinstance(methods, list) or "generateContent" not in methods:
+                raise RuntimeError("model metadata does not advertise generateContent")
+        except RuntimeError as error:
+            print(f"{labels}: {error}", file=sys.stderr)
+            available = False
+        else:
+            print(f"{labels}: model available and advertises generateContent")
+    print("Metadata only. Generation authorization, billing and structured output were not tested.")
+    return 0 if available else 1
+
+
 def _gemini_components(config: dict, *, stage_name: str, authorize_paid_generation: bool, request_scope=None, progress=None):
     gemini_cfg = ((config.get("phase3c") or {}).get("gemini") or {})
     models = gemini_cfg.get("models") or {}
-    api_base_url = gemini_cfg.get("apiBaseUrl") or "https://generativelanguage.googleapis.com/v1beta"
-    timeout_seconds = int(gemini_cfg.get("timeoutSeconds") or 45)
-    api_key = os.environ.get("GEMINI_API_KEY")
-    if not api_key:
-        raise ValueError("GEMINI_API_KEY is required for Gemini provider.")
+    client = _gemini_client(gemini_cfg)
     budget = Budget(STATE / "budget.json", config)
-    client = GeminiStructuredClient(api_key=api_key, api_base_url=api_base_url, timeout_seconds=timeout_seconds,
-                                    thinking_by_model=gemini_cfg.get("thinkingByModel"))
     guard = GeminiPaidGuard(
         config=config,
         budget=budget,
@@ -682,6 +741,7 @@ def main(argv=None):
     sub.add_parser("roundtrip").set_defaults(run=cmd_roundtrip)
     sub.add_parser("status").set_defaults(run=cmd_status)
     sub.add_parser("schema").set_defaults(run=cmd_schema)
+    sub.add_parser("gemini-auth-check", help="Check Gemini credentials and model metadata without generation.").set_defaults(run=cmd_gemini_auth_check)
     for name, fn in (("export", cmd_export), ("publish", cmd_publish)):
         p = sub.add_parser(name)
         p.add_argument("out")

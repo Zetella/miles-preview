@@ -329,3 +329,21 @@ After checking the preview, the owner can explicitly commit and push the single
 HTML file for GitHub Pages (no automatic publication). Restore paid calls to
 disabled when done. If the file exceeds 85 MB the builder stops; a future asset
 packaging step is needed before expanding it further.
+
+### Gemini authentication check (free)
+
+From `content-engine/`, run this in the same shell you use for live generation:
+
+    python3 -m miles_content gemini-auth-check
+
+Miles reads the exported `GEMINI_API_KEY`. It does not read `GOOGLE_API_KEY`,
+gcloud credentials, or dotenv files. The check uses the configured
+`phase3c.gemini.apiBaseUrl` and the same API-key header as generation. It
+reads the model list and metadata for the effective model of each task. It
+does not generate content or access checkpoints or the budget ledger.
+
+A passing check confirms metadata access and advertised `generateContent`
+support. Generation authorization, model options and billing remain separate.
+If curl succeeds and the check fails, compare the shell that launches Python,
+the configured API base URL, and the credential and header used by curl.
+Do not paste keys or verbose curl traces into logs or issues.
