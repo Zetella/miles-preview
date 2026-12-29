@@ -638,7 +638,7 @@ class GeminiImagineProvider:
             f"MODE:\n{json.dumps({'variant': request.get('variant'), 'perspective': request.get('perspective'), 'narrativeMode': request.get('narrativeMode', 'standalone')}, ensure_ascii=True)}"
         )
         if request.get("editorial"):
-            prompt += "\nEDITORIAL 3C.2: 75-120 words; start naturally with an explicit fictional framing such as 'In our story' or 'In this imagined world', not repetitive commands. Build a specific mini-story with a turn or consequence, not a catalog of magical objects. Do not claim real sensory conditions or ask the traveler to do anything physically. No invented names for nearby places outside canon. Recurring lore is optional; avoid repeating recent motifs.\nTHEME:" + str(request.get("theme") or "") + "\nCONTEXT:" + json.dumps(request.get("editorialContext") or {}) + "\nCANON:" + json.dumps((world.get("memory") or {}).get("canon") or {}) + "\nREVISION:" + json.dumps(request.get("editorialFeedback", [])) + "\nATTEMPT:" + str(request.get("editorialAttempt", 0))
+            prompt += "\nEDITORIAL 3C.2: 75-120 words; Open inside the world with a scene, event, character, mystery or observation grounded in this place and its established lore. The journey introduction identifies Imagine as fiction; do not add a disclaimer or open with “In our story”, “In this imagined world” or “Imagine a place”. Use natural, conversational language that is easy to follow while driving. Build a specific mini-story with a turn or consequence, not a catalog of magical objects. Do not claim real sensory conditions or ask the traveler to do anything physically. No invented names for nearby places outside canon. Recurring lore is optional; avoid repeating recent motifs.\nTHEME:" + str(request.get("theme") or "") + "\nCONTEXT:" + json.dumps(request.get("editorialContext") or {}) + "\nCANON:" + json.dumps((world.get("memory") or {}).get("canon") or {}) + "\nREVISION:" + json.dumps(request.get("editorialFeedback", [])) + "\nATTEMPT:" + str(request.get("editorialAttempt", 0))
         request_key = hashlib.sha256(("imagine|" + prompt).encode("utf-8")).hexdigest()[:20]
         def validate(payload):
             if request.get("editorial"):
@@ -677,6 +677,14 @@ def _review_draft(provider, request, payload, mode):
               "interpretation/canon names, invented future-neighbor names, and meaningful variety. "
               "Return accepted only if no issue exists; provide specific concise revision feedback. JSON only.\n"
               + json.dumps(context, ensure_ascii=True))
+    if mode == "imagine":
+        prompt = prompt.replace(
+            "In Imagine, check fictional framing, interpretation/canon names, invented future-neighbor names, and meaningful variety.",
+            "In Imagine, accept openings that start inside an engaging scene without a fiction disclaimer. "
+            "Flag formulaic framing such as 'In our story'. Check relevance to the geographic inspiration, "
+            "consistency with interpretation and established canon, invented future-neighbor names, "
+            "meaningful variety and conversational language suitable for listening while driving.",
+        )
     model = (provider.guard.gemini.get("models") or {}).get("assessment") or getattr(provider, "model", None) or provider.consistency_model
     return provider.guard.run_paid_json(client=provider.client, model=model, prompt=prompt, schema=schema_obj,
         temperature=0.1, max_output_tokens=2048, request_key=hashlib.sha256(prompt.encode()).hexdigest()[:20],
