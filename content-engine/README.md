@@ -234,3 +234,40 @@ Live reports retain individual quality checks, research provenance and
 `editorialSummary`. The existing 3C.1 command is unchanged without
 `--editorial`. If public source APIs fail, the new path may intentionally
 produce fewer Explore drafts rather than generating registry-only filler.
+
+### Phase 4A — playable editorial pilot
+
+This opt-in builder consumes an existing **live Phase 3C.2** report and its
+discovery report. Only editorial auto-passed or explicitly human-approved
+drafts enter the pilot; rejected, flagged and mock results remain withheld.
+The default Glasswater Marches is the supported Imagine world. Coordinates
+remain unchanged. If there are no approved Explore stories, the new Explore
+test button is omitted (existing Explore routes remain available).
+
+From `content-engine/`, preview (no paid calls):
+
+    python3 -m miles_content.playable_pilot
+
+To synthesize the approved stories, temporarily enable `safety.allowPaidCalls`
+in the configuration and explicitly request `--generate-audio`. Type
+`GENERATE` when prompted. This reuses the existing Google Cloud Gemini Algieba
+narrator, reserves in the shared budget ledger, checks and caches MP3s, and
+records a conservative estimate because the existing audio provider returns
+no usage metadata. Ambiguous failures block retry pending reconciliation.
+
+    python3 -m miles_content.playable_pilot --generate-audio --build
+
+The builder writes a **separate** `miles-pilot.html` in the repository root
+with embedded verified audio and the current Miles simulator. It does not
+publish, upload, alter `index.html`, or update production audio indexes.
+The pilot uses isolated browser storage. Its home screen contains a one-tap
+test button for each mode with approved stories. It uses a synthetic
+straight-line test route through real marker coordinates; it is not road
+navigation. The pilot route has no browser-speech fallback, or filler stories.
+The regular app and routes remain unchanged outside the pilot copy.
+
+To test on Cloud Shell, serve the repository root with
+`python3 -m http.server 8080` and open its Web Preview at
+`/miles-pilot.html`. For phone testing, the owner can intentionally commit
+only the generated `miles-pilot.html` to the GitHub Pages repository after
+review. Do not commit state, the ledger, credentials or config modifications.
