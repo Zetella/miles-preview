@@ -502,6 +502,7 @@ body[data-page=profile] #person h1,body[data-page=profile] #person h2{color:var(
 #simTestTools button[aria-pressed=true]{background:#f4cf90;color:#102a43}
 #simTestTools button:disabled{opacity:.5;cursor:default}
 #simTestFeedback{background:#102a43ed;color:#fff5e6;padding:6px 10px;border-radius:8px;font:12px system-ui}
+#driving #simTestFeedback{position:absolute;top:calc(var(--head) + 66px);left:10px;right:10px;z-index:5;max-width:calc(100% - 20px);pointer-events:none;overflow-wrap:anywhere;box-sizing:border-box}
 #travelIndicator{position:absolute;left:10px;bottom:calc(var(--player) + 128px);z-index:4;min-height:38px;padding:6px 10px;background:#102a43eb;color:#fff5e6;border:1px solid #e0bd80;border-radius:12px;font:600 12px system-ui}
 body[data-restore-pending="true"] #bigMap,body[data-restore-pending="true"] #findOverlay,body[data-restore-pending="true"] #floating,body[data-restore-pending="true"] #markPlace,body[data-restore-pending="true"] #endLive,body[data-restore-pending="true"] #travelIndicator{visibility:hidden}
 #resumeNotice{position:absolute;top:35%;left:10%;width:80%;z-index:5;text-align:center;padding:16px;background:#102a43;color:#fff5e6;border:1px solid #e0bd80;border-radius:12px;box-sizing:border-box}
@@ -720,7 +721,7 @@ body:is([data-page=home],[data-page=setup],[data-page=journal],[data-page=profil
 <button id="savedPlaceDelete">Delete saved place</button></dialog>
 <div id="person" class="sheet" hidden><h1>Traveler profile</h1><button class="audioLink">Journey audio</button> <button class="labLink">Simulator settings</button><h2 id="medal"></h2><p id="totals"></p></div>
 <div id="navBar"><button data-screen="home">⌂ Home</button><button data-screen="journal">▤ Journal</button><button data-screen="profile">♙ Profile</button></div>
-<dialog id="settings"><button class="closePane" aria-label="Close settings">←</button><h2>Settings</h2><label class="preference">Discovery Preferences<select class="rule"><option value="fresh">Fresh Perspective</option><option value="all">All Discoveries</option><option value="new">New Discoveries Only</option></select></label><label><input id="restoreSession" type="checkbox"> Restore last session</label><small id="savedName"></small><button class="resumeSaved">Resume Journey</button><button class="audioLink">Journey audio</button><button id="simulationSetup">Simulated journeys · testing</button><button class="labLink">Simulator settings & diagnostics</button><small>Choose a route, test narration, or inspect sources.</small><small>Simulator build: atlas-2026-06 · <a href="photos/credits.tsv" target="_blank" rel="noopener">Marker photo credits</a></small></dialog>
+<dialog id="settings"><button class="closePane" aria-label="Close settings">←</button><h2>Settings</h2><label class="preference">Discovery Preferences<select class="rule"><option value="fresh">Fresh Perspective</option><option value="all">All Discoveries</option><option value="new">New Discoveries Only</option></select></label><label class="preference">Explore story frequency<select id="settingsPace"><option value="1">Quiet</option><option value="3">Balanced</option><option value="4">Frequent</option></select></label><label><input id="restoreSession" type="checkbox"> Restore last session</label><small id="savedName"></small><button class="resumeSaved">Resume Journey</button><button class="audioLink">Journey audio</button><button id="simulationSetup">Simulated journeys · testing</button><button class="labLink">Simulator settings & diagnostics</button><small>Choose a route, test narration, or inspect sources.</small><small>Simulator build: atlas-2026-09 · <a href="photos/credits.tsv" target="_blank" rel="noopener">Marker photo credits</a></small></dialog>
 <dialog id="mix">
 <div class="barTitle"><button class="closePane" aria-label="Back">←</button>Journey audio</div>
 <h2>Listening mode</h2>
@@ -810,6 +811,7 @@ body:is([data-page=home],[data-page=setup],[data-page=journal],[data-page=profil
 <label>Silence ceiling <span id="maxlabel"></span><input id="cap" type="range" min="30" max="480" step="5" value="120"></label>
 <label><input id="auto" type="checkbox" checked> Automatic narration</label><label><input type="checkbox" id="trivia" checked> Trivia fallback</label>
 <label><input type="checkbox" id="spoken" checked> Speak during trip</label><label><input type="checkbox" id="blocked"> Simulate interruption</label>
+<label><input type="checkbox" id="geoFixtures"> Geographic engine fixtures · simulation only</label>
 </div><label>Narrator<select id="voice"><option>Premium Narrator (when available)</option></select></label><div class="row"><label class="sp">Rate<input id="rate" type="range" min="70" max="135" value="100"></label><label class="sp">Pitch<input id="pitch" type="range" min="80" max="120" value="100"></label></div>
 <hr><h3>Up next</h3><div id="diag" role="status"></div><ol id="queue"></ol><div class="row"><button id="force">Test ambient</button><button id="finish">End trip</button></div>
 <div hidden><span id="level"></span><progress id="bar" max="1"></progress><small id="summary"></small></div>
@@ -1192,7 +1194,7 @@ D.themes[2]=['Create','','✎','#005959','#86f6d8','Bring your own stories to li
 function save(){if(window.testingArrival)return;try{localStorage.setItem(key,JSON.stringify(P))}catch{note('Storage unavailable • session only')}}
 const T=()=>D.themes[P.mode],fiction=()=>false,step=()=>P.steps[P.mode],earned=k=>visited.has(k);
 let simTestRate=1,simTestFeedbackTimer;
-let liveJourney=false,liveStarting=false,liveWatch=null,liveGeneration=0,liveFixAt=0,liveSpeed=0,liveSpeedKnown=false,liveStatus='',livePrevious=null,liveDistancePoint=null,liveResume=null;
+let liveJourney=false,liveStarting=false,liveWatch=null,liveGeneration=0,liveFixAt=0,liveAccuracy=Infinity,liveSpeed=0,liveSpeedKnown=false,liveHeadingKnown=false,liveStatus='',livePrevious=null,liveDistancePoint=null,liveResume=null;
 let detectedMode=0,modeCandidate=null,modeCandidateSince=0,smoothedModeSpeed=null,modeSamples=[];
 let route,pts,cum,L,pos,loc,bearing,run=false,clock=0,quiet=0,wait=0,active=null,last=null,seen=new Set(),queue=[],serial=0,voices=[],scrollScale=1,real=false,hit=[],lastWhy='',tripCount=0,stopped=false,toast,seq=0,events=[],preview=false,bed=null;
 const synth=window.speechSynthesis;
@@ -1282,6 +1284,7 @@ function recordingRecover(s,reason){
  if(['interrupted','recovering','failed'].includes(s.state))return;note((s.premium?premiumLabel(s.provider):'Recorded guide')+' interruption: '+reason,true);
  clearTimeout(clipTimer);s.state='interrupted';s.attempt++;if(s.premium&&!s.audio.paused)s.audio.pause();
  if(!speechAllowed())return;
+ if(s.intro){clipSession=null;clip=null;serial++;s.audio.pause();s.after(false);return}
  if(s.retries>=2){
   if(s.fallback){
    clipSession=null;clip=null;serial++;s.audio.pause();if(active)active.narrationStarted=false;note(premiumLabel(s.provider)+' failed; switching to '+s.fallbackLabel+'.',true);audioMsg('Recording unavailable. Restarting with '+s.fallbackLabel+'.');s.fallback();return
@@ -1341,7 +1344,7 @@ function progress(){
  $('entries').replaceChildren(...P.journal.map(p=>{let d=document.createElement('details'),s=document.createElement('summary'),v=document.createElement('p');s.textContent=(p.lore?'Local legend':p.label||'Archive')+' · '+p.title+(p.status?' · '+p.status:'');v.textContent=p.line;d.append(s,v);if(p.marker&&p.key){let b=document.createElement('button');b.type='button';b.textContent='Replay narration';b.onclick=()=>playReplay({...p,replayMode:p.mode});d.append(b)}if(p.lore){let a=document.createElement('a');a.href=p.url;a.target='_blank';a.rel='noopener';a.style.color='#ffd17c';a.textContent='Folklore source';d.append(a)}return d}))
 }
 // Current pass, hearing history and permanent credit are independent.
-let visited=new Set(),finishedKeys=new Set(),readyBacklog=new Set(),heardTopics=new Set();
+let visited=new Set(),finishedKeys=new Set(),readyBacklog=new Set(),heardTopics=new Set(),heardGeoGroups=new Set(),expiredGeo=new Set(),offeredGeo=new Map(),fixtureHeard=new Set(),introUsed=new Set();
 P.discoveryRule??='fresh';
 P.hearings??={};
 P.credits??={};
@@ -1369,10 +1372,13 @@ function restoreMarks(r){
  visited=new Set(r.visited||legacy.filter(k=>P.credits[prior+'|'+k]));
  readyBacklog=new Set(Array.isArray(r.readyBacklog)?r.readyBacklog.filter(k=>typeof k==="string"):[]);
  heardTopics=new Set(Array.isArray(r.heardTopics)?r.heardTopics.filter(k=>typeof k==="string"):[]);
+ heardGeoGroups=new Set(Array.isArray(r.heardGeoGroups)?r.heardGeoGroups.filter(k=>typeof k==='string'):[]);
+ for(const site of D.sites)if(finishedKeys.has(site.key)||finishedKeys.has('ambient-'+site.key))heardGeoGroups.add(site.subjectId||site.key);
+ expiredGeo=new Set(Array.isArray(r.expiredGeo)?r.expiredGeo.filter(k=>typeof k==='string'):[]);introUsed=new Set(Array.isArray(r.introUsed)?r.introUsed.filter(k=>typeof k==='string'):[]);offeredGeo.clear();
  if(!r.heardTopics&&prior==='explore'&&finishedKeys.has('city')&&/Jett Thomas/.test(P.replayArchive['explore|city']?.line||''))heardTopics.add('jett-buildings');
  balanceStamp=''
 }
-function resetMarks(){visited.clear();finishedKeys.clear();seen.clear();readyBacklog.clear();heardTopics.clear();balanceStamp=''}
+function resetMarks(){introUsed.clear();visited.clear();finishedKeys.clear();seen.clear();readyBacklog.clear();heardTopics.clear();heardGeoGroups.clear();expiredGeo.clear();offeredGeo.clear();fixtureHeard.clear();balanceStamp=''}
 const alternate={
  'explore|sta-fort':{id:'builders',title:'The hands behind the fort',line:'Think about the trip each block made before it became part of the Castillo. Workers brought the stone across the water from Anastasia Island. Then they needed something to hold those blocks together. They burned oyster shells for lime and mixed it with sand and water to make mortar.\n\nIndigenous workers, free and enslaved Africans, soldiers, prisoners from Cuba and skilled builders from Spain all took part. Work began in sixteen seventy-two. That first phase alone lasted twenty-three years.'},
  'explore|court':{id:'milburn',title:'A courthouse with a cousin',line:'If the Upson County Courthouse looks familiar, you might have spent time in Abbeville. Frank Milburn designed a courthouse there for Wilcox County, too. Think of the cream-colored brick and those tall bases under the Ionic columns.\n\nInside, the most practical changes came sixty years after this courthouse opened. In nineteen sixty-eight, workers lowered ceilings, rewired the building and brought in fluorescent lighting.'},
@@ -1388,6 +1394,7 @@ function chooseEdition(p){
 }
 function rememberStoryTopics(p){
  if(P.mode===0&&(p.replayMode??P.mode)===0&&['city','area-thomas'].includes(p.key)&&/Milledgeville/.test(p.line)&&/Franklin College/.test(p.line))heardTopics.add('jett-buildings');
+ if(P.mode===0&&(p.replayMode??P.mode)===0){const site=D.sites[p.i],group=p.geoGroup||site?.subjectId||site?.key;if(group)heardGeoGroups.add(group)}
 }
 function award(p,heard){
  if(trialMode||finishedKeys.has(p.key))return;
@@ -1523,6 +1530,8 @@ approvedStory('sta-gators','https://alligatorfarm.com/tickets-info/expanded-hist
  'A storm damaged the railway in 1920, ending the tram service to South Beach. The owners moved the attraction farther north on the island, near the lighthouse.'
 ]);
 const editorialHolds=new Set(['gate-Georgia101','gate-Georgia41','gate-Georgia18','gate-Georgia5','gate-Florida460','gate-Florida451','gate-Florida435','gate-Florida414','gate-Florida399','gate-Florida341','line-ga-fl','area-vienna','area-villages','gnis331625']);
+const storySubjects={silver:'silvertown-mill'},ambientSubjects={'Inside the wheel':'silvertown-mill','A mill town':'silvertown-mill'};
+for(const site of D.sites)if(storySubjects[site.key])site.subjectId=storySubjects[site.key];
 const automaticHold=key=>P.mode===0&&(editorialHolds.has(key)||key==='area-thomas'&&heardTopics.has('jett-buildings'));
 const admin=/national register|historic designation|listed (?:on|in|as)|designation date|contributing (?:property|building)|census.designated|parcel (?:id|number)|reference (?:no|number)|nationally listed|NRHP|added to the register|property identification/i;
 const interest=/shel[l]|wood|roof|architec|brick|stone|rail|farm|industry|cattle|mill\b|train|timber|timucua|worke[dr]|lived|famil|civil rights|attack|surviv|battl|burned|hurricane|flood|forge|manufactur|engineer|weapon|fire\b|labor|invent|ship|built (?:by|for|from|with)|soldier|prison|harbor|fishing|traded|wildlife|habitat|forest|migrat|spring water|bird|turtle|canoe|tavern|kitchen|freedom|slavery|protest/i;
@@ -1851,7 +1860,7 @@ function caseQueue(){
  txt('queue',!b?'Open a case first.':caseDone()?'All clues logged. The case stays open.':active?'Investigating · '+active.p.title:queue[0].title+' · '+(next?'Mile Marker':'ambient'));
  txt('silence',active?'Talking':Math.floor(quiet)+' s');txt('next',!queue.length?'—':next?'Near':isFinite(wait)?Math.max(0,Math.ceil(wait-quiet))+' s':'Off')
 }
-function soon(){return on('auto')&&avgSpeed()>0&&prepared.some(q=>(!q.s.center||areaReady(q.i))&&q.gap<=[90,135,230][travelIndex()]&&eligibleText(q)&&q.delta<avgSpeed()*.44704*(Number($('lead').value)+25))}
+function soon(){return on('auto')&&avgSpeed()>0&&prepared.some(q=>(P.mode!==0||automaticStoryAllowed(q))&&(!q.s.center||areaReady(q.i))&&q.gap<=[90,135,230][travelIndex()]&&eligibleText(q)&&q.delta<avgSpeed()*.44704*(Number($('lead').value)+25))}
 function caseStart(){
  if(!P.caseNow)return waitFor('Open a case in the investigation desk.');
  if(caseDone())return waitFor('All evidence collected. End or pause the simulation to accuse. No deadline.');
@@ -1880,7 +1889,7 @@ function basePassage(i){
  return {key:s.key,i,title:s.name,line,dynamicPrefix,url:audit.url,grade:s.grade>=10?2:s.grade>=8?1:0,marker:true}
 }
 function show(p){
- if(!p)return;last=p;if(!P.mode&&p.i!=null&&!$('inspectBox').open)$('inspect').value=p.i;$('story').scrollTop=0;let site=D.sites[p.i];txt('kind',P.mode===1?'Fiction · '+currentWorld().name:P.mode===2?'Your story':p.lore?'Local legend • Folklore':(site?.center?'Regional story • ':'')+(fiction()?'Fiction • ':'')+(p.marker?'Mile Marker':'Ambient Discovery'));txt('title',p.title);txt('story',p.line);txt('raw',site?.raw||'No landmark source for this passage.');$('source').hidden=!!P.mode||!site&&!p.lore;$('source').href=p.url||site?.url||'#'
+ if(!p)return;last=p;if(!P.mode&&p.i!=null&&!$('inspectBox').open)$('inspect').value=p.i;$('story').scrollTop=0;let site=D.sites[p.i];txt('kind',P.mode===1?'Fiction · '+currentWorld().name:P.mode===2?'Your story':p.lore?'Local legend • Folklore':(site?.center?'Regional story • ':'')+(fiction()?'Fiction • ':'')+(p.marker?'Mile Marker':'Ambient Discovery'));txt('title',p.title);txt('story',p.line);txt('raw',site?.raw||p.source||'No landmark source for this passage.');$('source').hidden=!!P.mode||!site&&!p.lore&&!p.url;$('source').href=p.url||site?.url||'#'
 }
 function pickDelay(){let [lo,hi]=D.gaps[idx('pace')];wait=idx('pace')?Math.min(val('cap'),Math.round(lo+Math.random()*(hi-lo))):Infinity;txt('maxlabel',idx('pace')?val('cap')+' s':'Off')}
 function travelIndex(){return idx('travel')>0?idx('travel')-1:liveJourney?detectedMode:val('speed')<6?0:val('speed')<15?1:2}
@@ -2069,6 +2078,7 @@ function areaUsed(i){
 function regionVisible(i){return included(i)&&(!isArea(i)||(liveJourney?distance(loc,D.sites[i].center)<=D.sites[i].limit:balance.add.has(i)))}
 function areaReady(i){
  if(automaticHold(D.sites[i].key))return false;
+ if(P.mode===0&&idx('pace')===1&&isArea(i)&&D.sites[i].grade<8)return false;
  if(liveJourney)return !isArea(i)||on('adaptive')&&distance(loc,D.sites[i].center)<=D.sites[i].limit;
  if(!isArea(i))return true;
  if(areaUsed(i)||!balance.add.has(i)||!on('adaptive')||idx('discovery')===2||!isFinite(wait)||!on('auto'))return false;
@@ -2081,7 +2091,7 @@ function regionAmbient(){
  if(!on('adaptive')||idx('discovery')===2||trialMode||!isFinite(wait)||balance.baseline>=balance.need||clock-lastArea<Math.min(90,3600/val('target')))return null;
  let ids=reachRows.filter(i=>{
   let s=D.sites[i],r=roadIndex[i];
-  return !automaticHold(s.key)&&assess(i).ok&&!skipStory(s.key)&&!seen.has(s.key)&&!held.has(s.key)&&active?.p.key!==s.key&&distance(loc,s.center)<=Math.min(s.limit,balance.scope*mile)&&r.along<pos-Math.max(80,avgSpeed()*.44704*7)
+  return !automaticHold(s.key)&&!expiredGeo.has(s.key)&&!heardGeoGroups.has(s.subjectId||s.key)&&assess(i).ok&&!skipStory(s.key)&&!seen.has(s.key)&&!held.has(s.key)&&active?.p.key!==s.key&&distance(loc,s.center)<=Math.min(s.limit,balance.scope*mile)&&r.along<pos-Math.max(80,avgSpeed()*.44704*7)
  });
  ids.sort((a,b)=>preferenceScore(D.sites[a])-preferenceScore(D.sites[b])||roadIndex[b].along-roadIndex[a].along);
  if(!ids.length)return null;
@@ -2131,20 +2141,30 @@ function prepareRoad(){
  if(started&&clock-lastSave>=15){checkpoint();lastSave=clock}
  if($('corridor'))txt('corridor','Range '+Math.round(radius())+' m · '+(look()/mile).toFixed(1)+' mi ahead · '+(on('cell')?'offline':'local route index')+' · '+held.size+' held for playback. '+prepared.slice(0,4).map(q=>q.s.name+' ('+(q.delta/mile).toFixed(1)+' mi)').join(' • '));
 }
-function roadExtras(local,pref){
- if(pref!==2&&!(pref===3&&seq%3===2)&&!local.length){
- let regional=roadIndex.map((v,i)=>({...v,i,s:D.sites[i]})).filter(q=>q.s.highway&&!automaticHold(q.s.key)&&q.gap<300&&q.along<pos-2500&&pos-q.along<=[.25,1,5][travelIndex()]*mile&&withinCatchup({s:q.s,d:distance(anchor(q.i),loc)})&&assess(q.i).ok&&!seen.has(q.s.key)&&!skipStory(q.s.key)).sort((a,b)=>b.along-a.along)[0];
- if(regional){let p=passage(regional.i);local.push({...p,marker:false,title:'Regional story · '+p.title})}
- }
- if(on('trivia')&&!local.length&&D.facts.every((v,i)=>skipStory('fact-'+i)||seen.has('fact-'+i))){
+function roadExtras(local){
+ if(on('trivia')&&quiet>=300&&!local.length&&D.facts.every((v,i)=>skipStory('fact-'+i)||seen.has('fact-'+i))){
  let card=deck.find(([code])=>!skipStory('world-'+code)&&!seen.has('world-'+code));
  if(card){let [code,n,a]=card;local.push({key:'world-'+code,title:'Atlas break · '+n,line:['A geography question for the passengers. What’s the capital of ','Let’s take a mental detour. Can you name the capital of ','How well do you know '+n+'? What’s the capital of '][seq%3]+n+'? Take a moment to picture it on the map. The answer is '+a+'.',marker:false,grade:0})}
  }
 }
 
+// One current checkpoint and one checkpoint of the opposite journey type.
+function savedCheckpoint(live){return [P.resume,P.parkedResume].find(r=>r&&!!r.live===live)||null}
+function selectCheckpoint(live){
+ const desired=savedCheckpoint(live),other=savedCheckpoint(!live);
+ P.resume=desired||null;P.parkedResume=other||null
+}
+function promoteCheckpoint(){if(!P.resume&&P.parkedResume){P.resume=P.parkedResume;P.parkedResume=null}}
+function resumeCheckpoint(live){
+ const desired=savedCheckpoint(live);if(!desired)return;
+ if(started)pauseTrip();
+ halt();stopLiveWatch();liveStarting=false;liveJourney=false;started=false;setRestorePending(false);
+ selectCheckpoint(live);save();startTrip(true)
+}
 function checkpoint(){
  if(trialMode||stopped||!route||!started)return;
- P.resume={visited:[...visited],finished:[...finishedKeys],readyBacklog:[...readyBacklog],heardTopics:[...heardTopics],seq,lastAreaAge:clock-lastArea,gateAge:clock-lastGate,bookId:P.mode===2?P.bookId:null,worldId:P.mode===1?currentWorld().id:null,quiet,wait:Number.isFinite(wait)?wait:null,backlog:[...held].map(([k,until])=>[k,Math.max(0,until-clock)]),destination:$('destination').value,travel:idx('travel'),route:idx('route'),direction:idx('dir'),pos,seen:[...seen],speed:val('speed'),mode:P.mode,depth:idx('depth'),pace:idx('pace'),count:tripCount,...(liveJourney?{live:true,detectedMode}:{})};save()
+ selectCheckpoint(!!liveJourney);
+ P.resume={visited:[...visited],finished:[...finishedKeys],readyBacklog:[...readyBacklog],heardTopics:[...heardTopics],heardGeoGroups:[...heardGeoGroups],expiredGeo:[...expiredGeo],introUsed:[...introUsed],seq,lastAreaAge:clock-lastArea,gateAge:clock-lastGate,bookId:P.mode===2?P.bookId:null,worldId:P.mode===1?currentWorld().id:null,quiet,wait:Number.isFinite(wait)?wait:null,backlog:[...held].map(([k,until])=>[k,Math.max(0,until-clock)]),destination:$('destination').value,travel:idx('travel'),route:idx('route'),direction:idx('dir'),pos,seen:[...seen],speed:val('speed'),mode:P.mode,depth:idx('depth'),pace:idx('pace'),count:tripCount,...(liveJourney?{live:true,detectedMode}:{})};save()
 }
 window.addEventListener('pagehide',()=>{saveCreateDraft();checkpoint();stopLiveWatch()});
 function loadRoute(){
@@ -2161,7 +2181,7 @@ function liveGpsGood(){return liveJourney&&!document.hidden&&liveFixAt>0&&perfor
 function stopLiveWatch(){
  liveGeneration++;
  if(liveWatch!==null&&navigator.geolocation)navigator.geolocation.clearWatch(liveWatch);
- liveWatch=null;liveFixAt=0;livePrevious=null;liveDistancePoint=null;modeSamples=[];modeCandidate=null;smoothedModeSpeed=null
+ liveWatch=null;liveFixAt=0;liveAccuracy=Infinity;liveHeadingKnown=false;livePrevious=null;liveDistancePoint=null;modeSamples=[];modeCandidate=null;smoothedModeSpeed=null
 }
 function liveMessage(message){liveStatus=message;txt('builderHint',message);$('builderHint').hidden=false;waitFor(message);if(screen==='drive')player()}
 function startLiveTrip(previous=null){
@@ -2177,7 +2197,7 @@ function watchLive(){
    if(generation!==liveGeneration||document.hidden)return;
    const c=fix.coords,now=Date.now(),stamp=Number(fix.timestamp),accuracy=Number(c.accuracy);
    if(!Number.isFinite(c.latitude)||!Number.isFinite(c.longitude)||Math.abs(c.latitude)>85||Math.abs(c.longitude)>180||!Number.isFinite(accuracy)||accuracy>65||accuracy<0||!Number.isFinite(stamp)||now-stamp>20000||stamp-now>5000){
-    liveFixAt=0;modeSamples=[];modeCandidate=null;smoothedModeSpeed=null;liveMessage(liveStarting?'Waiting for accurate GPS. On a laptop, choose Simulate a Journey instead.':'Waiting for an accurate GPS signal.');return
+    liveFixAt=0;liveAccuracy=Infinity;liveHeadingKnown=false;modeSamples=[];modeCandidate=null;smoothedModeSpeed=null;liveMessage(liveStarting?'Waiting for accurate GPS. On a laptop, choose Simulate a Journey instead.':'Waiting for an accurate GPS signal.');return
    }
    const point=[c.longitude,c.latitude];
    let firstFix=false;
@@ -2195,7 +2215,7 @@ function watchLive(){
    if(!liveJourney||stopped)return;
    let movement=0,seconds=0;
    if(livePrevious){movement=distance(livePrevious.point,point);seconds=(stamp-livePrevious.stamp)/1000;
-    if(seconds<=0||movement>Math.max(100,seconds*90+accuracy+livePrevious.accuracy)){liveMessage('Ignoring an unreliable GPS jump.');return}
+    if(seconds<=0||movement>Math.max(100,seconds*90+accuracy+livePrevious.accuracy)){liveAccuracy=Infinity;liveHeadingKnown=false;liveMessage('Ignoring an unreliable GPS jump.');return}
    }
    if(liveDistancePoint){const traveled=distance(liveDistancePoint.point,point);if(traveled>Math.max(5,accuracy+liveDistancePoint.accuracy)){pos+=traveled;liveDistancePoint={point,accuracy}}}
    else liveDistancePoint={point,accuracy};
@@ -2203,14 +2223,15 @@ function watchLive(){
    const measured=Number.isFinite(c.speed)&&c.speed>=0?c.speed:liveSpeedKnown?movement/seconds:0;
    liveSpeed=Math.min(200,measured*2.236936);
    sampleTravelMode(point,accuracy,c.speed,stamp);
-   if(Number.isFinite(c.heading)&&c.heading>=0&&c.heading<360&&measured>=1)bearing=c.heading;
-   else if(livePrevious&&movement>Math.max(15,accuracy+livePrevious.accuracy)&&measured>=1)bearing=(360+Math.atan2((point[0]-livePrevious.point[0])*Math.cos(point[1]*Math.PI/180),point[1]-livePrevious.point[1])*180/Math.PI)%360;
-   loc=point;livePrevious={point,stamp,accuracy};liveFixAt=performance.now();liveStatus='GPS active';txt('gps',point[1].toFixed(5)+', '+point[0].toFixed(5));txt('heading',Math.round(bearing)+'° · Live Journey');txt('mph',liveSpeedKnown?Math.round(liveSpeed)+' mph':'Speed unavailable');txt('mi',(pos/mile).toFixed(2)+' mi');
+   liveHeadingKnown=false;
+   if(Number.isFinite(c.heading)&&c.heading>=0&&c.heading<360&&measured>=1){bearing=c.heading;liveHeadingKnown=true}
+   else if(livePrevious&&movement>Math.max(15,accuracy+livePrevious.accuracy)&&measured>=1){bearing=(360+Math.atan2((point[0]-livePrevious.point[0])*Math.cos(point[1]*Math.PI/180),point[1]-livePrevious.point[1])*180/Math.PI)%360;liveHeadingKnown=true}
+   loc=point;livePrevious={point,stamp,accuracy};liveAccuracy=accuracy;liveFixAt=performance.now();liveStatus='GPS active';txt('gps',point[1].toFixed(5)+', '+point[0].toFixed(5));txt('heading',Math.round(bearing)+'° · Live Journey');txt('mph',liveSpeedKnown?Math.round(liveSpeed)+' mph':'Speed unavailable');txt('mi',(pos/mile).toFixed(2)+' mi');
    refresh();if(firstFix){show(availableMarkers(true)[0]||{title:'Live exploration',line:'Waiting for a nearby story.'});checkpoint()}draw();player()
   },error=>{
    if(generation!==liveGeneration)return;
    const message=error.code===1?'Location permission denied. Enable location in browser settings.':error.code===2?'GPS unavailable. Waiting for a signal.':'GPS timed out. Waiting for a signal.';
-   liveFixAt=0;modeSamples=[];modeCandidate=null;smoothedModeSpeed=null;liveMessage(liveStarting?message+' You can simulate a journey without GPS.':message);
+   liveFixAt=0;liveAccuracy=Infinity;liveHeadingKnown=false;modeSamples=[];modeCandidate=null;smoothedModeSpeed=null;liveMessage(liveStarting?message+' You can simulate a journey without GPS.':message);
    if(error.code===1){const starting=liveStarting;liveStarting=false;stopLiveWatch();if(starting)alert(message)}
   },{enableHighAccuracy:true,maximumAge:0,timeout:15000})
  }catch(error){liveStarting=false;stopLiveWatch();liveMessage('Could not start GPS: '+(error.message||'location unavailable'));alert(liveStatus)}
@@ -2259,6 +2280,7 @@ function sampleOnset(kind){
  txt('observed',kind+' start · awaiting pass');reportTime()
 }
 function confirmNarration(kind){
+ if(active?.introPlaying)return;
  if(active&&!active.narrationStarted){active.narrationStarted=true;active.request=clock}
  sampleOnset(kind)
 }
@@ -2283,7 +2305,7 @@ function startTrial(){
  if(on('blocked'))return txt('observed','Turn off Simulate interruption before running a trial.');
  
  if(!trialMode){
- pauseTrip();trialSave={simTestRate,readyBacklog:[...readyBacklog],heardTopics:[...heardTopics],route:idx('route'),dir:idx('dir'),pos,travel:idx('travel'),speed:val('speed'),spoken:on('spoken'),auto:on('auto'),mode:P.mode,worldId:currentWorld().id,started,visited:[...visited],finished:[...finishedKeys],seen:[...seen],count:tripCount,time:idx('time'),wait,quiet,clock,stopped,held:[...held],resume:P.resume};
+ pauseTrip();trialSave={simTestRate,readyBacklog:[...readyBacklog],heardTopics:[...heardTopics],heardGeoGroups:[...heardGeoGroups],expiredGeo:[...expiredGeo],introUsed:[...introUsed],route:idx('route'),dir:idx('dir'),pos,travel:idx('travel'),speed:val('speed'),spoken:on('spoken'),auto:on('auto'),mode:P.mode,worldId:currentWorld().id,started,visited:[...visited],finished:[...finishedKeys],seen:[...seen],count:tripCount,time:idx('time'),wait,quiet,clock,stopped,held:[...held],resume:P.resume};
  }
  window.testingArrival=trialMode=true;started=false;halt();change(0);decorate();$('route').selectedIndex=8;$('dir').selectedIndex=0;$('time').selectedIndex=0;
  let speed=[3,12,25,65,65][idx('trialSpeed')];trialSlow=idx('trialSpeed')===4;
@@ -2393,31 +2415,122 @@ function fantasyExtraSoon(p){
  return prepared.some(q=>q.delta>=0&&q.delta<speed*seconds&&q.gap<=[90,135,230][travelIndex()]&&eligibleText(q))
 }
 
+// Production geographic records reference reviewed stories; test records never enter the catalog.
+const geographicCatalog=regionIndexes.map(i=>{
+ const s=D.sites[i];
+ return {id:s.key,type:['river','wildlife','agriculture','geology'].includes(s.kind)?'landscape':'region',
+  geometry:{center:s.center,radius:s.limit},priority:60,subjectId:s.subjectId||s.key,
+  topics:[s.kind],source:{url:s.url},storyIndex:i}
+});
+// Batch C2 pilot: contextual listening zones with sourced original narration.
+const geographicPilot=[{"id":"c2-montane-longleaf","type":"landscape","geometry":{"center":[-84.43,32.89],"radius":19312},"priority":76,"subjectId":"c2-montane-longleaf","topics":["wildlife","forests"],"source":{"url":"https://georgiawildlife.com/sites/default/files/wrd/pdf/georgiawild/475229_dnr-e-news-june-2010.html","note":"Georgia DNR description of montane longleaf at Sprewell Bluff.","listeningZone":"Editorial approximate regional radius; not a park boundary or verified roadway geometry.","reviewed":"2026-12-28"},"title":"Pines that climb the mountain","line":"Longleaf pines are usually associated with the sandy plains of the South. But west of Thomaston, near Sprewell Bluff, they grow on Pine Mountain too. There the pines share rocky slopes with an unusual mixture of oaks and other hardwoods adapted to fire. It is a reminder that the natural boundaries we draw on maps are rarely as neat as they look. A piece of the coastal plain's woodland character survives here, far from the coast.","premiumAudio":{"id":"c2-montane-longleaf","text":"Longleaf pines are usually associated with the sandy plains of the South. But west of Thomaston, near Sprewell Bluff, they grow on Pine Mountain too. There the pines share rocky slopes with an unusual mixture of oaks and other hardwoods adapted to fire. It is a reminder that the natural boundaries we draw on maps are rarely as neat as they look. A piece of the coastal plain's woodland character survives here, far from the coast."}},{"id":"c2-kaolin","type":"landscape","geometry":{"center":[-83.92,32.7],"radius":32187},"priority":78,"subjectId":"c2-kaolin","topics":["geology","industry"],"source":{"url":"https://www.georgiaencyclopedia.org/articles/business-economy/kaolin/","note":"Kaolin distribution along Fall Line and common industrial uses.","listeningZone":"Editorial approximate regional radius; not a park boundary or verified roadway geometry.","reviewed":"2026-12-28"},"title":"The hidden white clay","line":"Georgia's red soil gets a lot of attention, but beneath parts of the state lies a very different kind of clay. Kaolin is pale, fine-grained and valuable enough to support a major industry along the Fall Line. It is used to make coated paper smoother and also turns up in ceramics, paint and other manufactured goods. A glossy page or a porcelain sink can have a surprising connection to the geology of Middle Georgia.","premiumAudio":{"id":"c2-kaolin","text":"Georgia's red soil gets a lot of attention, but beneath parts of the state lies a very different kind of clay. Kaolin is pale, fine-grained and valuable enough to support a major industry along the Fall Line. It is used to make coated paper smoother and also turns up in ceramics, paint and other manufactured goods. A glossy page or a porcelain sink can have a surprising connection to the geology of Middle Georgia."}},{"id":"c2-fort-valley-school","type":"region","geometry":{"center":[-83.89,32.55],"radius":20921},"priority":77,"subjectId":"c2-fort-valley-school","topics":["education","history"],"source":{"url":"https://www.georgiaencyclopedia.org/articles/education/fort-valley-state-university","note":"Fort Valley State University origins and land-grant designation.","listeningZone":"Editorial approximate regional radius; not a park boundary or verified roadway geometry.","reviewed":"2026-12-28"},"title":"The small school that grew","line":"Fort Valley's university began in eighteen ninety-five as a high and industrial school. Its early mission was to expand educational opportunity for African Americans at a time when access to education was sharply restricted. As the school grew, it became a land-grant institution with an important role in agricultural education. The fields of Peach County are not just a source of food. They are also the setting for a long history of teaching, research and opportunity.","premiumAudio":{"id":"c2-fort-valley-school","text":"Fort Valley's university began in eighteen ninety-five as a high and industrial school. Its early mission was to expand educational opportunity for African Americans at a time when access to education was sharply restricted. As the school grew, it became a land-grant institution with an important role in agricultural education. The fields of Peach County are not just a source of food. They are also the setting for a long history of teaching, research and opportunity."}},{"id":"c2-boll-weevil","type":"region","geometry":{"center":[-83.76,32.22],"radius":28968},"priority":82,"subjectId":"c2-boll-weevil","topics":["agriculture","history"],"source":{"url":"https://www.georgiaencyclopedia.org/articles/business-economy/boll-weevil/","note":"Boll weevil arrival, crop losses and social consequences.","listeningZone":"Editorial approximate regional radius; not a park boundary or verified roadway geometry.","reviewed":"2026-12-28"},"title":"A tiny insect that changed a landscape","line":"Imagine a crop so important that the economy of an entire region depends on it. Now imagine an insect small enough to fit on a fingertip. The boll weevil reached Georgia in nineteen fifteen and damaged cotton crops across the state. Cotton acreage fell sharply over the following years. The upheaval helped push farmers toward other crops and contributed to migration away from rural communities. The fields of Georgia tell a story about an insect as well as the people who worked them.","premiumAudio":{"id":"c2-boll-weevil","text":"Imagine a crop so important that the economy of an entire region depends on it. Now imagine an insect small enough to fit on a fingertip. The boll weevil reached Georgia in nineteen fifteen and damaged cotton crops across the state. Cotton acreage fell sharply over the following years. The upheaval helped push farmers toward other crops and contributed to migration away from rural communities. The fields of Georgia tell a story about an insect as well as the people who worked them."}},{"id":"c2-veterans-park","type":"region","geometry":{"center":[-83.78,31.96],"radius":16093},"priority":86,"subjectId":"c2-veterans-park","topics":["history","state parks"],"source":{"url":"https://gastateparks.org/HistoryOfSPHS","note":"Park establishment and earlier resort use.","gatewayCandidate":{"interstate":"I-75","exit":"101","accessSource":"https://www.georgiaveteransstatepark.org/visit/drive.html","status":"access documented; road geometry and signage not yet verified"},"listeningZone":"Editorial approximate regional radius; not a park boundary or verified roadway geometry.","reviewed":"2026-12-28"},"title":"A park with a purpose","line":"Near Cordele, Georgia Veterans State Park has a history that goes beyond its lakeside setting. The park was established in nineteen forty-six as a memorial to veterans. Its site had once been part of Daphne Plantation, where excursion trains brought visitors for recreation. The new park continued that tradition of outdoor enjoyment while giving the land a commemorative purpose. A day by the water and a moment of remembrance could belong to the same place.","premiumAudio":{"id":"c2-veterans-park","text":"Near Cordele, Georgia Veterans State Park has a history that goes beyond its lakeside setting. The park was established in nineteen forty-six as a memorial to veterans. Its site had once been part of Daphne Plantation, where excursion trains brought visitors for recreation. The new park continued that tradition of outdoor enjoyment while giving the land a commemorative purpose. A day by the water and a moment of remembrance could belong to the same place."}},{"id":"c2-pecan-orchards","type":"landscape","geometry":{"center":[-83.72,31.81],"radius":28968},"priority":77,"subjectId":"c2-pecan-orchards","topics":["agriculture","landscape"],"source":{"url":"https://www.georgiaencyclopedia.org/articles/business-economy/pecans/","note":"Historical orchard boom in southwest Georgia; soil and water also supported by NASA Georgia pecan belt article.","listeningZone":"Editorial approximate regional radius; not a park boundary or verified roadway geometry.","reviewed":"2026-12-28"},"title":"An orchard built for generations","line":"Unlike a field of annual crops, a pecan orchard is a long-term investment in trees. Southwest Georgia experienced a surge in pecan planting in the early twentieth century, including orchard tracts marketed to small landowners. The region's sandy soils and water supply helped the crop flourish. Those orderly rows of trees are a different kind of agricultural landscape from a cotton field. The farmer is thinking about seasons, but also about the years ahead.","premiumAudio":{"id":"c2-pecan-orchards","text":"Unlike a field of annual crops, a pecan orchard is a long-term investment in trees. Southwest Georgia experienced a surge in pecan planting in the early twentieth century, including orchard tracts marketed to small landowners. The region's sandy soils and water supply helped the crop flourish. Those orderly rows of trees are a different kind of agricultural landscape from a cotton field. The farmer is thinking about seasons, but also about the years ahead."}},{"id":"c2-tifton-laboratory","type":"region","geometry":{"center":[-83.52,31.47],"radius":20921},"priority":82,"subjectId":"c2-tifton-laboratory","topics":["science","agriculture"],"source":{"url":"https://www.caes.uga.edu/research/places/experiment-stations/coastal-plain-station.html","note":"UGA Coastal Plain Station history and research.","listeningZone":"Editorial approximate regional radius; not a park boundary or verified roadway geometry.","reviewed":"2026-12-28"},"title":"A laboratory without walls","line":"By the early twentieth century, farmers in South Georgia needed answers suited to their own hot summers and sandy soil. In nineteen nineteen, an agricultural research station opened at Tifton to help provide them. The work has expanded from traditional field crops into areas such as grasses, fruit and livestock. For more than a century, experiments in this part of Georgia have helped turn practical questions about farming into knowledge that can be used far beyond the experiment fields.","premiumAudio":{"id":"c2-tifton-laboratory","text":"By the early twentieth century, farmers in South Georgia needed answers suited to their own hot summers and sandy soil. In nineteen nineteen, an agricultural research station opened at Tifton to help provide them. The work has expanded from traditional field crops into areas such as grasses, fruit and livestock. For more than a century, experiments in this part of Georgia have helped turn practical questions about farming into knowledge that can be used far beyond the experiment fields."}},{"id":"c2-peanut-rotation","type":"landscape","geometry":{"center":[-83.48,31.28],"radius":25750},"priority":77,"subjectId":"c2-peanut-rotation","topics":["agriculture","science"],"source":{"url":"https://www.georgiaencyclopedia.org/articles/business-economy/peanuts/","note":"Peanut crop rotation and Georgia research.","listeningZone":"Editorial approximate regional radius; not a park boundary or verified roadway geometry.","reviewed":"2026-12-28"},"title":"The field that needs a holiday","line":"One of the less obvious decisions a peanut farmer makes is when not to plant peanuts. Growing other crops in a field for several seasons before bringing peanuts back can help reduce disease pressure and improve the next peanut harvest. Researchers in Georgia have worked on better varieties, harvesting and water management as well. What looks like a simple patchwork of farmland reflects a carefully planned sequence that can stretch across years.","premiumAudio":{"id":"c2-peanut-rotation","text":"One of the less obvious decisions a peanut farmer makes is when not to plant peanuts. Growing other crops in a field for several seasons before bringing peanuts back can help reduce disease pressure and improve the next peanut harvest. Researchers in Georgia have worked on better varieties, harvesting and water management as well. What looks like a simple patchwork of farmland reflects a carefully planned sequence that can stretch across years."}},{"id":"c2-reed-bingham","type":"region","geometry":{"center":[-83.45,31.13],"radius":14484},"priority":87,"subjectId":"c2-reed-bingham","topics":["state parks","wildlife"],"source":{"url":"https://gastateparks.org/ReedBingham","note":"Georgia DNR park description and diversity.","gatewayCandidate":{"interstate":"I-75","exit":"39","accessSource":"https://gastateparks.reserveamerica.com/camping/reed-bingham-state-park/r/campgroundDetails.do?contractCode=GA&parkId=530186","attraction":[-83.54778,31.16667],"status":"access documented; road geometry and signage not yet verified"},"listeningZone":"Editorial approximate regional radius; not a park boundary or verified roadway geometry.","reviewed":"2026-12-28"},"title":"A lake with many worlds","line":"West of Adel lies Reed Bingham State Park. Its lake and nature trails bring together a rich collection of plant communities found on Georgia's Coastal Plain. Along the water, lilies and tupelo trees are part of the scenery; inland trails lead through other habitats. The park is a reminder that a stretch of South Georgia countryside can contain many different natural communities, even when they look like one continuous green landscape from the road.","premiumAudio":{"id":"c2-reed-bingham","text":"West of Adel lies Reed Bingham State Park. Its lake and nature trails bring together a rich collection of plant communities found on Georgia's Coastal Plain. Along the water, lilies and tupelo trees are part of the scenery; inland trails lead through other habitats. The park is a reminder that a stretch of South Georgia countryside can contain many different natural communities, even when they look like one continuous green landscape from the road."}},{"id":"c2-prescribed-fire","type":"landscape","geometry":{"center":[-83.32,30.87],"radius":27359},"priority":80,"subjectId":"c2-prescribed-fire","topics":["wildlife","conservation"],"source":{"url":"https://georgiawildlife.com/prescribed-fire","note":"Georgia DNR prescribed fire ecology.","listeningZone":"Editorial approximate regional radius; not a park boundary or verified roadway geometry.","reviewed":"2026-12-28"},"title":"A forest that needs fire","line":"Fire is not always the enemy of a Southern forest. In longleaf pine savannas, periodic fire helps maintain the open conditions that plants and animals depend on. Lightning once helped bring that fire naturally. Today, trained crews can use carefully planned burns to restore some of those conditions. The result supports species ranging from quail to gopher tortoises. In the pine country of South Georgia, the life of a forest can depend on an event that seems destructive at first.","premiumAudio":{"id":"c2-prescribed-fire","text":"Fire is not always the enemy of a Southern forest. In longleaf pine savannas, periodic fire helps maintain the open conditions that plants and animals depend on. Lightning once helped bring that fire naturally. Today, trained crews can use carefully planned burns to restore some of those conditions. The result supports species ranging from quail to gopher tortoises. In the pine country of South Georgia, the life of a forest can depend on an event that seems destructive at first."}},{"id":"c2-stephen-foster-bells","type":"region","geometry":{"center":[-82.8,30.32],"radius":14484},"priority":87,"subjectId":"c2-stephen-foster-bells","topics":["culture","state parks"],"source":{"url":"https://www.floridastateparks.org/parks-and-trails/stephen-foster-folk-culture-center-state-park","note":"Park carillon and folk arts.","gatewayCandidate":{"interstate":"I-75","exit":"439","accessSource":"https://www.stephenfostercso.org/Contact","status":"access documented; road geometry and signage not yet verified"},"listeningZone":"Editorial approximate regional radius; not a park boundary or verified roadway geometry.","reviewed":"2026-12-28"},"title":"A tower of bells in White Springs","line":"White Springs is home to a state park dedicated to songwriter Stephen Foster and Florida's folk traditions. Its carillon contains ninety-seven bells, and the park has long been a setting for events devoted to traditional arts. The center stands beside the Suwannee River, whose name Foster helped make familiar through his songwriting. Far from a large concert hall, this rural Florida setting preserves a connection between a river, music and the traditions of the people who live here.","premiumAudio":{"id":"c2-stephen-foster-bells","text":"White Springs is home to a state park dedicated to songwriter Stephen Foster and Florida's folk traditions. Its carillon contains ninety-seven bells, and the park has long been a setting for events devoted to traditional arts. The center stands beside the Suwannee River, whose name Foster helped make familiar through his songwriting. Far from a large concert hall, this rural Florida setting preserves a connection between a river, music and the traditions of the people who live here."}},{"id":"c2-suwannee-tea","type":"landscape","geometry":{"center":[-82.89,30.43],"radius":25750},"priority":76,"subjectId":"c2-suwannee-tea","topics":["rivers","geology"],"source":{"url":"https://www.floridastateparks.org/learn/shoals-and-suwannee-river","note":"Florida Parks Suwannee tannins and shoals.","listeningZone":"Editorial approximate regional radius; not a park boundary or verified roadway geometry.","reviewed":"2026-12-28"},"title":"Why the Suwannee is the color of tea","line":"A dark river is not necessarily a muddy one. In the Suwannee, natural compounds released by decaying plants can tint the water a reddish-brown color, much as steeped tea takes on its color. Near Big Shoals, that dark water can suddenly turn into white foam as it tumbles over the shoals. The contrast comes from the combination of moving water and the natural chemistry of a river flowing through a wooded landscape.","premiumAudio":{"id":"c2-suwannee-tea","text":"A dark river is not necessarily a muddy one. In the Suwannee, natural compounds released by decaying plants can tint the water a reddish-brown color, much as steeped tea takes on its color. Near Big Shoals, that dark water can suddenly turn into white foam as it tumbles over the shoals. The contrast comes from the combination of moving water and the natural chemistry of a river flowing through a wooded landscape."}},{"id":"c2-santa-fe-underground","type":"landscape","geometry":{"center":[-82.58,29.96],"radius":27359},"priority":89,"subjectId":"c2-santa-fe-underground","topics":["geology","rivers","state parks"],"source":{"url":"https://www.floridastateparks.org/learn/santa-fe-river-and-sink","note":"Florida Parks account of river sink, rise and natural land bridge.","listeningZone":"Editorial approximate regional radius; not a park boundary or verified roadway geometry.","reviewed":"2026-12-28"},"title":"The river that goes underground","line":"Near High Springs, the Santa Fe River performs one of Florida's most unusual disappearing acts. At O'Leno State Park it enters openings in the limestone beneath the surface. More than three miles away, at River Rise Preserve, water returns to the surface and the river continues its journey. The landscape above the underground stretch forms a natural land bridge that people have used for thousands of years. Sometimes a river crossing doesn't need a bridge built by human hands.","premiumAudio":{"id":"c2-santa-fe-underground","text":"Near High Springs, the Santa Fe River performs one of Florida's most unusual disappearing acts. At O'Leno State Park it enters openings in the limestone beneath the surface. More than three miles away, at River Rise Preserve, water returns to the surface and the river continues its journey. The landscape above the underground stretch forms a natural land bridge that people have used for thousands of years. Sometimes a river crossing doesn't need a bridge built by human hands."}},{"id":"c2-gopher-neighbors","type":"landscape","geometry":{"center":[-82.42,29.79],"radius":27359},"priority":78,"subjectId":"c2-gopher-neighbors","topics":["wildlife","conservation"],"source":{"url":"https://www.floridastateparks.org/learn/gopher-tortoise","note":"Florida Parks tortoise habitat and shared burrows.","listeningZone":"Editorial approximate regional radius; not a park boundary or verified roadway geometry.","reviewed":"2026-12-28"},"title":"The tortoise with hundreds of neighbors","line":"In Florida's dry, sandy habitats lives a remarkable little excavator: the gopher tortoise. Its front legs are well suited to digging, and the underground shelters it creates are used by many other animals, including frogs, snakes and insects. A single burrow is more than a home for one tortoise. The animal helps create shelter for a whole community, which is one reason conserving its habitat benefits so much more than the tortoise itself.","premiumAudio":{"id":"c2-gopher-neighbors","text":"In Florida's dry, sandy habitats lives a remarkable little excavator: the gopher tortoise. Its front legs are well suited to digging, and the underground shelters it creates are used by many other animals, including frogs, snakes and insects. A single burrow is more than a home for one tortoise. The animal helps create shelter for a whole community, which is one reason conserving its habitat benefits so much more than the tortoise itself."}},{"id":"c2-paynes-water","type":"landscape","geometry":{"center":[-82.32,29.56],"radius":16093},"priority":86,"subjectId":"c2-paynes-water","topics":["geology","wetlands"],"source":{"url":"https://www.floridastateparks.org/learn/geology-paynes-prairie-preserve-state-park","note":"Prairie basin, limestone dissolution and fluctuating water.","listeningZone":"Editorial approximate regional radius; not a park boundary or verified roadway geometry.","reviewed":"2026-12-28"},"title":"A prairie that could become a lake","line":"South of Gainesville, Paynes Prairie occupies a low basin in a landscape shaped by limestone. Water can drain underground through openings in the rock. When drainage is obstructed or water arrives faster than it can leave, the prairie can hold much more water. The changing balance between marsh and open water is part of what makes this particular Florida landscape so unusual. Here, the solid ground beneath the prairie helps determine what happens on its surface.","premiumAudio":{"id":"c2-paynes-water","text":"South of Gainesville, Paynes Prairie occupies a low basin in a landscape shaped by limestone. Water can drain underground through openings in the rock. When drainage is obstructed or water arrives faster than it can leave, the prairie can hold much more water. The changing balance between marsh and open water is part of what makes this particular Florida landscape so unusual. Here, the solid ground beneath the prairie helps determine what happens on its surface."}},{"id":"c2-cypress-knees","type":"landscape","geometry":{"center":[-82.27,29.37],"radius":22531},"priority":75,"subjectId":"c2-cypress-knees","topics":["wildlife","wetlands"],"source":{"url":"https://www.floridastateparks.org/learn/tree-knee-mystery","note":"Florida Parks discussion of unresolved cypress-knee function.","listeningZone":"Editorial approximate regional radius; not a park boundary or verified roadway geometry.","reviewed":"2026-12-28"},"title":"A mystery at the roots","line":"Under a bald cypress, you may find wooden projections rising from the ground or shallow water. They are called cypress knees, but scientists have not settled on a single explanation for their function. One suggestion is that they help anchor a tree in wet soil; another once popular idea was that they help roots breathe. The next time you see a stand of cypress, remember that an ordinary Florida swamp can still offer a genuine scientific mystery.","premiumAudio":{"id":"c2-cypress-knees","text":"Under a bald cypress, you may find wooden projections rising from the ground or shallow water. They are called cypress knees, but scientists have not settled on a single explanation for their function. One suggestion is that they help anchor a tree in wet soil; another once popular idea was that they help roots breathe. The next time you see a stand of cypress, remember that an ordinary Florida swamp can still offer a genuine scientific mystery."}},{"id":"c2-ocala-horses","type":"region","geometry":{"center":[-82.18,29.18],"radius":25750},"priority":82,"subjectId":"c2-ocala-horses","topics":["agriculture","culture"],"source":{"url":"https://www.ocalamarion.com/things-to-do/equestrian/local-horse-farms/","note":"Official county tourism horse-farm history and racing record.","listeningZone":"Editorial approximate regional radius; not a park boundary or verified roadway geometry.","reviewed":"2026-12-28"},"title":"Horse country in Florida","line":"Florida may make you think of oranges and beaches, but Marion County has a very different reputation. Ocala grew into a center of thoroughbred breeding and training, with farms producing horses that have competed at the highest levels of American racing. The region's pastures tell a story of a specialized agricultural industry: raising and training animals over years, not just growing an annual crop.","premiumAudio":{"id":"c2-ocala-horses","text":"Florida may make you think of oranges and beaches, but Marion County has a very different reputation. Ocala grew into a center of thoroughbred breeding and training, with farms producing horses that have competed at the highest levels of American racing. The region's pastures tell a story of a specialized agricultural industry: raising and training animals over years, not just growing an annual crop."}},{"id":"c2-ocala-scrub","type":"landscape","geometry":{"center":[-82.11,29.01],"radius":24140},"priority":77,"subjectId":"c2-ocala-scrub","topics":["wildlife","forests"],"source":{"url":"https://www.srs.fs.usda.gov/pubs/su/021/ferm.htm","note":"US Forest Service scrub-jay habitat and sand pine management.","listeningZone":"Editorial approximate regional radius; not a park boundary or verified roadway geometry.","reviewed":"2026-12-28"},"title":"A forest with a sandy secret","line":"East of Ocala, the Ocala National Forest contains extensive sand pine scrub. It is a community adapted to dry sand, and it provides important habitat for Florida scrub-jays. These birds are so closely associated with particular scrub conditions that changes in the forest can change the amount of suitable habitat. A healthy forest is not always one with tall, closely packed trees. Sometimes openings and low vegetation are exactly what wildlife needs.","premiumAudio":{"id":"c2-ocala-scrub","text":"East of Ocala, the Ocala National Forest contains extensive sand pine scrub. It is a community adapted to dry sand, and it provides important habitat for Florida scrub-jays. These birds are so closely associated with particular scrub conditions that changes in the forest can change the amount of suitable habitat. A healthy forest is not always one with tall, closely packed trees. Sometimes openings and low vegetation are exactly what wildlife needs."}},{"id":"c2-great-freeze","type":"region","geometry":{"center":[-81.99,28.84],"radius":28968},"priority":83,"subjectId":"c2-great-freeze","topics":["agriculture","history"],"source":{"url":"https://floridamemory.com/items/show/257295","note":"State Archives Florida Memory account of Great Freeze.","listeningZone":"Editorial approximate regional radius; not a park boundary or verified roadway geometry.","reviewed":"2026-12-28"},"title":"The winter that changed citrus","line":"Florida's citrus growers received a devastating surprise during the winter of eighteen ninety-four and eighteen ninety-five. Severe freezes struck in December and again in February, damaging fruit and trees. The event left a lasting mark on the state’s citrus industry. What seems like a reliably warm agricultural landscape has always been shaped by the occasional cold winter. Even in Florida, a single season can change the future of an orchard.","premiumAudio":{"id":"c2-great-freeze","text":"Florida's citrus growers received a devastating surprise during the winter of eighteen ninety-four and eighteen ninety-five. Severe freezes struck in December and again in February, damaging fruit and trees. The event left a lasting mark on the state’s citrus industry. What seems like a reliably warm agricultural landscape has always been shaped by the occasional cold winter. Even in Florida, a single season can change the future of an orchard."}},{"id":"c2-ancient-islands","type":"landscape","geometry":{"center":[-81.73,28.55],"radius":22531},"priority":85,"subjectId":"c2-ancient-islands","topics":["geology","landscape"],"source":{"url":"https://www.floridastateparks.org/learn/trails-lake-louisa","note":"Florida Parks description of Lake Wales Ridge ancient islands.","listeningZone":"Editorial approximate regional radius; not a park boundary or verified roadway geometry.","reviewed":"2026-12-28"},"title":"When these hills were islands","line":"Central Florida is often associated with flat land, but the rolling sandy hills around Clermont have a much older story. The Lake Wales Ridge preserves remnants of islands from a time when sea levels were higher. As seas receded, those islands became part of the interior landscape. Their sandy soils support plants adapted to dry conditions. The hills are a reminder that the shape of Florida has changed greatly over geological time.","premiumAudio":{"id":"c2-ancient-islands","text":"Central Florida is often associated with flat land, but the rolling sandy hills around Clermont have a much older story. The Lake Wales Ridge preserves remnants of islands from a time when sea levels were higher. As seas receded, those islands became part of the interior landscape. Their sandy soils support plants adapted to dry conditions. The hills are a reminder that the shape of Florida has changed greatly over geological time."}},{"id":"c2-apopka-marsh","type":"region","geometry":{"center":[-81.58,28.56],"radius":19312},"priority":85,"subjectId":"c2-apopka-marsh","topics":["conservation","history"],"source":{"url":"https://www.sjrwmd.com/streamlines/restoration-meets-recreation-at-the-lake-apopka-north-shore/2/","note":"Water management district account of former marsh, farm buyout and restoration.","listeningZone":"Editorial approximate regional radius; not a park boundary or verified roadway geometry.","reviewed":"2026-12-28"},"title":"Giving a lake its marsh back","line":"Lake Apopka, northwest of Orlando, once had extensive marshes along its northern shore. In the nineteen forties, levees and drainage converted much of that wetland into farmland. Decades later, restoration efforts began returning former farms to wetland habitat and filtering water through restored marshes. Birds and other wildlife now benefit from those changes. The project offers a rare look at a landscape being transformed twice: first for agriculture, and later to help recover a lake.","premiumAudio":{"id":"c2-apopka-marsh","text":"Lake Apopka, northwest of Orlando, once had extensive marshes along its northern shore. In the nineteen forties, levees and drainage converted much of that wetland into farmland. Decades later, restoration efforts began returning former farms to wetland habitat and filtering water through restored marshes. Birds and other wildlife now benefit from those changes. The project offers a rare look at a landscape being transformed twice: first for agriculture, and later to help recover a lake."}}];
+geographicCatalog.push(...geographicPilot);
+let geographicFixtures=[],fixtureRoute=null,fixtureDirection=0,invalidGeoAudio=new Set();
+const geoTypes=new Set(['point','gateway','region','corridor','crossing','boundary','landscape']);
+const geoBearing=(a,b)=>(360+Math.atan2((b[0]-a[0])*Math.cos(a[1]*Math.PI/180),b[1]-a[1])*180/Math.PI)%360;
+const geoAngle=(a,b)=>Math.abs((a-b+540)%360-180);
+function geographicRange(){
+ const mode=travelIndex(),speed=liveJourney?(liveSpeedKnown?liveSpeed:0):avgSpeed(),driving=1+4*Math.max(0,Math.min(1,(speed-15)/30));
+ const base=[.25,1,driving][mode]*mile,stages=Math.min(3,Math.max(0,Math.floor((quiet-90)/120)));
+ return base*(1+stages*.5)
+}
+function geographicMatch(story,range){
+ if(!geoTypes.has(story.type)||!story.geometry||!loc||!story.fixture&&!/^https:\/\//i.test(story.source?.url||''))return false;
+ const g=story.geometry,area=story.type==='region'||story.type==='landscape';
+ // A geographic area is eligible throughout its verified bounds, not just near its center.
+ if(area)return Array.isArray(g.center)&&g.center.length===2&&g.center.every(Number.isFinite)&&Number.isFinite(g.radius)&&g.radius>0&&distance(loc,g.center)<=g.radius;
+ if(story.type==='corridor'||story.type==='gateway'){
+  const road=g.road;
+  if(!road?.verified||!Array.isArray(road.path)||road.path.length<2||!road.path.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite))||!Number.isFinite(road.width)||road.width<=0||road.width>150)return false;
+  if(liveJourney&&(!road.unambiguous||liveAccuracy>10||road.width>15))return false;
+  if(liveJourney&&!liveHeadingKnown||!liveJourney&&avgSpeed()<2)return false;
+  if(projectRoute({p:loc},road.path,null).gap>road.width)return false;
+  if(!Array.isArray(road.headings)||!road.headings.some(h=>Number.isFinite(h)&&geoAngle(bearing,h)<=45))return false;
+  if(story.type==='corridor')return true;
+  if(!road.accessVerified||!story.fixture&&!/^https:\/\//i.test(road.accessSource||'')||!Array.isArray(g.attraction)||g.attraction.length!==2||!g.attraction.every(Number.isFinite))return false;
+  if(travelIndex()!==2||!corridor())return false
+ }
+ if(!Array.isArray(g.point)||g.point.length!==2||!g.point.every(Number.isFinite))return false;
+ const d=distance(loc,g.point),limit=story.type==='gateway'?range:Math.min(range,[300,600,800][travelIndex()]);if(d>limit)return false;
+ if(story.type==='gateway'||Array.isArray(g.headings)){
+  if(liveJourney&&!liveHeadingKnown||!liveJourney&&avgSpeed()<2)return false;
+  if(g.headings&&!g.headings.some(h=>Number.isFinite(h)&&geoAngle(bearing,h)<=45))return false;
+  if(d>20&&geoAngle(bearing,geoBearing(loc,g.point))>80)return false
+ }
+ return true
+}
+function buildGeographicFixtures(){
+ if(!route||!pts.length||L-pos<200)return [];
+ const at=Math.min(L-100,pos+Math.max(100,Math.min(800,(L-pos)/3)));
+ const point=pointAlong(at),before=pointAlong(Math.max(0,at-300)),after=pointAlong(Math.min(L,at+300)),heading=geoBearing(before,after);
+ const road={verified:true,accessVerified:true,path:[before,point,after],width:100,headings:[heading]};
+ return ['point','gateway','region','corridor','crossing','boundary','landscape'].map((type,n)=>({
+  id:'fixture-geo-'+type,type,geometry:type==='region'||type==='landscape'?{center:point,radius:1800}:type==='corridor'?{road}:{point,...(type==='gateway'?{road,attraction:[point[0]+.02,point[1]+.02]}:{})},
+  priority:90-n,subjectId:type==='point'||type==='gateway'?'fixture-attraction':'fixture-'+type,
+  topics:['simulator'],source:{note:'Fictional simulator test fixture'},fixture:true,
+  title:'Simulator fixture · '+type,line:'Simulator test fixture for a '+type+' geographic trigger. This is not a real place or historical account.'
+ }))
+}
+function geographicExtras(){
+ if(P.mode!==0||trialMode||!started||!on('auto')||!idx('pace')||liveJourney&&!liveGpsGood())return [];
+ const threshold=idx('pace')===1?180:idx('pace')===4?45:90,minimum=idx('pace')===1?80:idx('pace')===4?0:50;
+ const range=geographicRange(),catalog=geographicCatalog.concat(!liveJourney&&on('geoFixtures')&&route===fixtureRoute&&idx('dir')===fixtureDirection?geographicFixtures:[]);
+ for(const [id,entry] of offeredGeo){
+  if(entry.story.type==='gateway'&&!corridor()||liveJourney&&!liveHeadingKnown&&(['gateway','corridor'].includes(entry.story.type)||entry.story.geometry.headings))continue;
+  if(!geographicMatch(entry.story,entry.range)){expiredGeo.add(id);offeredGeo.delete(id)}
+ }
+ if(quiet<threshold)return [];
+ const rank={point:0,crossing:0,boundary:1,gateway:2,corridor:2,region:3,landscape:4};
+ const candidates=[];
+ for(const s of catalog){
+  const group=s.dedupeGroup||s.subjectId;
+  if(!s.id||!s.source||!s.subjectId||!Array.isArray(s.topics)||!Number.isFinite(s.priority)||s.priority<minimum||s.fixture&&fixtureHeard.has(s.id)||!s.fixture&&(expiredGeo.has(s.id)||seen.has(s.id)||skipStory(s.id))||group&&(s.fixture?fixtureHeard.has('group:'+group):heardGeoGroups.has(group)))continue;
+  if(s.storyIndex!==undefined&&(automaticHold(s.id)||!assess(s.storyIndex,0).ok||readyBacklog.has(s.id)))continue;
+  if(!geographicMatch(s,range))continue;
+  const p=s.storyIndex===undefined?{key:s.id,title:s.title,line:s.line,url:s.source.url,source:s.source.note}:passage(s.storyIndex);
+  if(!p?.line||p.weak)continue;
+  const validAudio=!s.premiumAudio||s.premiumAudio.id===p.key&&s.premiumAudio.text===canonicalStory(p);
+  if(!validAudio&&!invalidGeoAudio.has(s.id)){invalidGeoAudio.add(s.id);note('Geographic premium reference does not match '+s.id+'; using browser narration.',true)}
+  candidates.push({...p,marker:false,premiumMarker:!s.fixture&&validAudio,geo:true,geoGroup:group,fixture:!!s.fixture,geoType:s.type,geoPriority:s.priority,geoDistance:distance(loc,s.geometry.point||s.geometry.center||s.geometry.road.path[0]),geoRecord:s,geoRange:range})
+ }
+ candidates.sort((a,b)=>rank[a.geoType]-rank[b.geoType]||b.geoPriority-a.geoPriority||a.geoDistance-b.geoDistance);
+ return candidates
+}
+function geographicMarkerSoon(p){
+ if(!on('auto'))return false;
+ const speed=avgSpeed()*.44704;if(speed<=0)return false;
+ const seconds=p.line.split(/\s+/).length/2.45*100/Math.max(1,val('rate'))+Number($('lead').value)+8+cueLength();
+ return geography().some(q=>!q.s.center&&q.ahead&&!seen.has(q.s.key)&&!skipStory(q.s.key)&&automaticStoryAllowed(q)&&eligibleText(q)&&
+  (liveJourney?q.d:speed>0&&q.gap<=ridge()?q.delta:Infinity)>=0&&
+  (liveJourney?q.d:q.gap<=ridge()?q.delta:Infinity)<speed*seconds)
+}
 function extras(){if(P.mode===1)return fantasyExtras();if(P.mode)return [];
  if(mystery())return P.caseNow&&!caseDone()?[clue(Math.max(0,D.sites.indexOf(ambientSite())),false)]:[];
  if(fiction()){
   let area='region-'+(ambientSite()?.key??'city');
   return step()<6?[{...chapter(area,false),key:'chapter-'+step()}]:[]
  }
+ if(idx('pace')===1)return geographicExtras();
  let preference=idx('discovery'),radii=preference===1?[8000,20000,50000,90000]:[1200,4000,12000,25000];
- let local=preference===2||preference===3&&seq%3===2?[]:D.ambient.map(([i,m,title,line])=>{let s=D.sites[i],d=distance(s.p,loc),band=radii.findIndex(r=>r>=d);return {key:'ambient-'+s.key,i,title,line,grade:0,marker:false,weight:band*10+(m===P.mode?0:3)+d/1e5,ok:!automaticHold(s.key)&&!admin.test(line)&&(liveJourney||!(roadIndex[i]?.gap<240&&roadIndex[i].along>pos))&&band>=0&&!seen.has(s.key)&&!skipStory(s.key)&&(liveJourney||!route.stops.some(stop=>stop[0]===i))}}).filter(p=>p.ok&&!skipStory(p.key)&&!seen.has(p.key)).sort((a,b)=>a.weight-b.weight);
+ let local=preference===2||preference===3&&seq%3===2?[]:D.ambient.map(([i,m,title,line])=>{let s=D.sites[i],d=distance(s.p,loc),band=radii.findIndex(r=>r>=d),geoGroup=ambientSubjects[title]||s.subjectId||s.key;return {key:'ambient-'+s.key,i,title,line,geoGroup,grade:0,marker:false,weight:band*10+(m===P.mode?0:3)+d/1e5,ok:d<=geographicRange()&&!automaticHold(s.key)&&!expiredGeo.has(s.key)&&!heardGeoGroups.has(geoGroup)&&!admin.test(line)&&(liveJourney||!(roadIndex[i]?.gap<240&&roadIndex[i].along>pos))&&band>=0&&!seen.has(s.key)&&!skipStory(s.key)&&(liveJourney||!route.stops.some(stop=>stop[0]===i))}}).filter(p=>p.ok&&!skipStory(p.key)&&!seen.has(p.key)).sort((a,b)=>a.weight-b.weight);
  if(!(preference===3&&seq%3===2)){
  const p=regionAmbient();if(p)local.unshift(p)
  }
- if(!liveJourney&&route.long)roadExtras(local,preference);
+ if(!liveJourney&&route.long)roadExtras(local);
  if(preference!==2){
- const lore=legends.filter(a=>!skipStory(a.key)&&!seen.has(a.key)&&distance(loc,a.center)<a.range);
+ const lore=legends.filter(a=>!skipStory(a.key)&&!seen.has(a.key)&&distance(loc,a.center)<Math.min(a.range,geographicRange()));
  local.unshift(...lore)
  }
- if(on('trivia'))local.push(...D.facts.map((line,i)=>({key:'fact-'+i,title:'Roadside trivia',line,grade:0,marker:false})).filter(p=>!seen.has(p.key)&&!skipStory(p.key)));
- return local
+ if(on('trivia')&&quiet>=300)local.push(...D.facts.map((line,i)=>({key:'fact-'+i,title:'Roadside trivia',line,grade:0,marker:false})).filter(p=>!seen.has(p.key)&&!skipStory(p.key)));
+ return geographicExtras().concat(local)
 }
 function refresh(){prepareRoad();if(mystery())return caseQueue();
  expireBacklog(geography());
  let list=nearList().filter(x=>!skipStory(x.s.key)&&(!fantasy()||step()<6)),extra=extras();
- if(!trialMode&&started&&run){for(const q of list)if(q.ready&&withinCatchup(q)&&eligibleText(q)&&q.s.key!==active?.p.key&&!seen.has(q.s.key))readyBacklog.add(q.s.key)}
+ if(!trialMode&&started&&run){for(const q of list)if(q.ready&&withinCatchup(q)&&eligibleText(q)&&(P.mode!==0||automaticStoryAllowed(q))&&q.s.key!==active?.p.key&&!seen.has(q.s.key))readyBacklog.add(q.s.key)}
  const automatic=trialMode?list.filter(q=>q.ready&&eligibleText(q)).map(q=>passage(q.i)):availableMarkers(false);
- queue=[...(on('auto')?automatic:[]),...extra.slice(0,3)].filter(p=>p.key!==active?.p.key);if(fiction()&&active)queue=[];
+ const queued=new Set();queue=[...(on('auto')?automatic:[]),...extra.slice(0,3)].filter(p=>{if(p.key===active?.p.key||queued.has(p.key))return false;queued.add(p.key);return true});if(fiction()&&active)queue=[];
+ for(const p of queue)if(p.geo&&!p.fixture)offeredGeo.set(p.key,{story:p.geoRecord,range:p.geoRange});
  $('queue').replaceChildren(...[...queue.map(p=>(p.marker?'Marker · ':'Ambient · ')+p.title),...list.filter(x=>!x.ready).slice(0,2).map(x=>Math.round(x.d)+' m · '+x.s.name)].slice(0,5).map(v=>{let l=document.createElement('li');l.textContent=v;return l}));
  txt('silence',active?'Talking':Math.floor(quiet)+' s');txt('next',P.mode===2?'Markers only':active?'After story':isFinite(wait)?Math.max(0,Math.ceil(wait-quiet))+' s':'Off')
 }
@@ -2577,16 +2690,45 @@ function canonicalStory(p){
  return (p.dynamicPrefix==='Just ahead on our left. '||p.dynamicPrefix==='Up ahead on our right. ')&&p.line.startsWith(p.dynamicPrefix)?p.line.slice(p.dynamicPrefix.length):p.line
 }
 function premiumMatches(p){
- if((p.replayMode??P.mode)!==0||!p.marker||p.lore||$('voice').value!=='premium')return [];
+ if((p.replayMode??P.mode)!==0||(!p.marker&&!p.premiumMarker)||p.lore||$('voice').value!=='premium')return [];
  const story=canonicalStory(p);
  return premiumRecordings().filter(r=>r.id===p.key&&r.text===story)
 }
 function premiumMatch(p){return premiumMatches(p)[0]||null}
+const conversationalIntros=[{"id":"intro-general-01","line":"Here's something you might find interesting.","category":"general"},{"id":"intro-general-02","line":"There's another story worth telling.","category":"general"},{"id":"intro-general-03","line":"Here's a little something for the road.","category":"general"},{"id":"intro-general-04","line":"While we have a little time, let's explore something new.","category":"general"},{"id":"intro-general-05","line":"Here's a detail that's easy to overlook.","category":"general"},{"id":"intro-general-06","line":"Let me share one more little discovery.","category":"general"},{"id":"intro-general-07","line":"Now, here's something to think about.","category":"general"},{"id":"intro-general-08","line":"There's always more to discover out here.","category":"general"},{"id":"intro-nature-01","line":"The landscape has a story of its own.","category":"nature"},{"id":"intro-nature-02","line":"Let's take a closer look at the natural world around us.","category":"nature"},{"id":"intro-nature-03","line":"Here's a little insight into the country we're traveling through.","category":"nature"},{"id":"intro-nature-04","line":"There's more to this landscape than first meets the eye.","category":"nature"},{"id":"intro-nature-05","line":"The world around us has some wonderful surprises.","category":"nature"},{"id":"intro-history-01","line":"Let's go back in time for a moment.","category":"history"},{"id":"intro-history-02","line":"This part of the country has a story of its own.","category":"history"},{"id":"intro-history-03","line":"Here's a piece of history that's worth knowing.","category":"history"},{"id":"intro-history-04","line":"Let's look at a little of the history behind this region.","category":"history"},{"id":"intro-history-05","line":"There's an interesting chapter of the past to discover.","category":"history"},{"id":"intro-agriculture-01","line":"The countryside tells stories of its own.","category":"agriculture"},{"id":"intro-agriculture-02","line":"Let's talk for a moment about the land and the people who work it.","category":"agriculture"},{"id":"intro-agriculture-03","line":"Here's something about the way this region makes a living.","category":"agriculture"},{"id":"intro-agriculture-04","line":"There's a lot more to a farm than meets the eye.","category":"agriculture"},{"id":"intro-park-01","line":"There's a place in this region with an interesting story.","category":"park"},{"id":"intro-park-02","line":"Let's take a moment to discover one of the area's natural treasures.","category":"park"},{"id":"intro-park-03","line":"Here's an interesting place to learn about.","category":"park"},{"id":"intro-park-04","line":"There's another local discovery worth sharing.","category":"park"}];
+function conversationalCategory(p){
+ const topics=p.geoRecord?.topics||[];
+ if(topics.includes('state parks'))return 'park';
+ if(topics.includes('agriculture'))return 'agriculture';
+ if(p.geoType==='landscape'||topics.some(x=>['wildlife','geology','rivers','forests','wetlands','conservation'].includes(x)))return 'nature';
+ if(topics.some(x=>['history','culture','education'].includes(x)))return 'history';
+ return 'general'
+}
+function chooseConversationalIntro(p){
+ if(P.mode!==0||trialMode||mystery()||p.marker||p.fixture||!p.geo||!on('spoken')||quiet<240||!finishedKeys.size||muted||restorationPending)return null;
+ const story=premiumMatch(p);
+ if(!story||!['Gemini Cloud','Gemini'].includes(story.provider))return null;
+ const category=conversationalCategory(p),all=premiumRecordings(),options=conversationalIntros.filter(i=>!introUsed.has(i.id)&&(i.category===category||i.category==='general')).map(i=>({i,match:all.find(r=>r.provider===story.provider&&r.id===i.id&&r.text===i.line)})).filter(x=>x.match);
+ if(!options.length)return null;
+ const specific=options.filter(x=>x.i.category===category),pool=specific.length?specific:options;
+ const selected=pool[Math.floor(Math.random()*pool.length)];
+ // Include the transition in the lead time calculation; an upcoming marker always wins.
+ if(geographicMarkerSoon({...p,line:selected.i.line+' '+p.line}))return null;
+ return selected
+}
+function speakWithConversationalIntro(p,after){
+ const session=active,choice=chooseConversationalIntro(p);
+ if(!choice||!session||session.p!==p)return speak(p,after);
+ introUsed.add(choice.i.id);session.introPlaying=true;player();
+ // The short clip is optional. Never use a different voice or retry a failed intro.
+ playRecording(choice.match.file,()=>{if(active!==session)return;session.introPlaying=false;session.narrationStarted=false;session.request=clock;speak(p,after)},{premium:true,provider:choice.match.provider,intro:true});
+ return true
+}
 function speak(p,after){
  if((p.replayMode??P.mode)===0&&p.line&&/the link on our map is|their numbers put the two roughly|the exit numbering starts a different count/i.test(p.line)){note('Retired junction announcement suppressed.',true);after(false);return false}
  const matches=premiumMatches(p);
  if(matches.length){if(speechSession||synth?.speaking||synth?.pending)synth?.cancel();playPremiumChoices(matches,after,()=>speakBrowser(p,after));return true}
- if($('voice').value==='premium'&&p.marker&&(p.replayMode??P.mode)===0)note('No matching recording for '+p.key+'; using Browser Narrator.',true);
+ if($('voice').value==='premium'&&(p.marker||p.premiumMarker)&&(p.replayMode??P.mode)===0)note('No matching recording for '+p.key+'; using Browser Narrator.',true);
  return speakBrowser(p,after)
 }
 function speakBrowser(p,after){
@@ -2603,19 +2745,19 @@ function speakBrowser(p,after){
 function cancel(){clearCue();serial++;premiumActivation++;clearTimeout(speechTimer);clearTimeout(clipTimer);clipSession=null;if(clip){clip.pause();clip=null}if(premiumAudio&&!premiumAudio.paused)premiumAudio.pause();utterance=null;speechSession=null;synth?.cancel();active=null;preview=false;txt('listen','▶ Listen');txt('premiumtest','Test Premium Narrator');syncDesk()}
 function halt(){cancel();run=false;syncDesk();txt('run','▶ Start');if(bed){bed.pause();bed=null}}
 function complete(){
- if(!active)return;if(active.replay)return finishReplay(true);let p=active.p,heard=active.audio&&active.narrationStarted;active=null;sound();if(heard)award(p,true);else{readyBacklog.delete(p.key);note('Story was not heard; no discovery credit.',true)}seen.add(p.key);quiet=0;pickDelay();if(started)checkpoint();else save();refresh();draw();waitFor('Story finished · quiet interval started.')
+ if(!active)return;if(active.replay)return finishReplay(true);let p=active.p,heard=active.audio&&active.narrationStarted;active=null;sound();if(p.fixture){fixtureHeard.add(p.key);if(p.geoGroup)fixtureHeard.add('group:'+p.geoGroup)}else{if(heard)award(p,true);else{readyBacklog.delete(p.key);note('Story was not heard; no discovery credit.',true)}seen.add(p.key)}quiet=0;pickDelay();if(started)checkpoint();else save();refresh();draw();waitFor('Story finished · quiet interval started.')
 }
 function begin(p){
  if(restorationPending)return;
  if(!p||p.weak||active||preview||on('blocked'))return;if(mystery()&&(!P.caseNow||caseDone()||p.number!==P.caseNow.clues.length))return waitFor('Open a case or review the case journal.');
  narrationUnavailable=false;
  if(stopped)stopped=false;
- held.delete(p.key);if(p.marker&&D.sites[p.i]?.type==='Gateway')lastGate=clock;show(p);if(p.automatic)startedPass.add(p.key);if(isArea(p.i))lastArea=clock;if(!p.marker)seq++;active={p,request:clock,left:Math.max(3,p.line.split(/\s+/).length/2.45*100/val('rate')),audio:on('spoken')};
+ held.delete(p.key);offeredGeo.delete(p.key);if(p.marker&&D.sites[p.i]?.type==='Gateway')lastGate=clock;show(p);if(p.automatic)startedPass.add(p.key);if(isArea(p.i))lastArea=clock;if(!p.marker)seq++;active={p,request:clock,left:Math.max(3,p.line.split(/\s+/).length/2.45*100/val('rate')),audio:on('spoken')};
  clearCue();active.leading=!!cueLength();active.duration=active.left;lastPlayed=p;
  if(!trialMode)started=true;if(!run){run=true;txt('run','Ⅱ Pause')}sound();syncDesk()
- if(!active.audio)sampleOnset('Silent');if(active.audio)leadIn(active,()=>speak(p,ok=>{
+ if(!active.audio)sampleOnset('Silent');if(active.audio)leadIn(active,()=>speakWithConversationalIntro(p,ok=>{
   if(active?.p!==p)return;
-  if(ok)complete();else{if(trialMode)txt('observed','Voice unavailable. Select a local voice or disable speech for a silent timing test.');cancel();narrationUnavailable=true;seen.add(p.key);readyBacklog.delete(p.key);quiet=0;pickDelay();if(started)checkpoint();else save();sound();refresh();draw();note('Narration failed; journey continues without marker credit.',true);waitFor('Narration unavailable · journey continues without collecting this story.');player()}
+  if(ok)complete();else{if(trialMode)txt('observed','Voice unavailable. Select a local voice or disable speech for a silent timing test.');cancel();narrationUnavailable=true;if(p.fixture)fixtureHeard.add(p.key);else seen.add(p.key);readyBacklog.delete(p.key);quiet=0;pickDelay();if(started)checkpoint();else save();sound();refresh();draw();note('Narration failed; journey continues without marker credit.',true);waitFor('Narration unavailable · journey continues without collecting this story.');player()}
  }));
  if(!active)return;waitFor(active.audio?'Starting narration · journey continues while audio starts.':'Silent timing · '+Math.ceil(active.left)+' simulated seconds.');refresh()
 }
@@ -2627,15 +2769,19 @@ function schedule(){if(restorationPending)return;if(trialMode){
  if(active||preview)return;
  if(on('blocked'))return waitFor('Audio interruption · waiting for focus.');
  if(fiction()&&step()>=6)return waitFor("Arc complete · switch realms to begin a new story.");
- if(queue[0]?.marker&&(seen.size===0||quiet>=7||held.has(queue[0].key)))return begin(timed(queue[0]));
+ if(queue[0]?.marker&&(seen.size===0||quiet>=7||held.has(queue[0].key))){
+  if(P.mode===0&&isArea(queue[0].i)&&geographicMarkerSoon(queue[0]))return waitFor('Holding a gap for an upcoming Mile Marker.');
+  return begin(timed(queue[0]))
+ }
  if(P.mode===2)return waitFor(prepared.length?'Waiting for the next marker.':'No stories ahead in this stretch.');if(!isFinite(wait))return waitFor('Ambient switched off. Mile Markers still work.');
  if(soon())return waitFor('Holding a gap for a marker ahead.');if(quiet<wait)return waitFor('Waiting for the selected conversation interval.');
  let p=queue.find(p=>!p.marker);if(!p)return waitFor(P.mode===1?'No unused fantasy extras in this world.':'No unused content in range. Change discovery or enable trivia.');
+ if(P.mode===0&&geographicMarkerSoon(p))return waitFor('Holding a gap for an upcoming Mile Marker.');
  if(fantasyExtraSoon(p))return waitFor('Holding a gap for a fantasy Mile Marker ahead.');
  begin(p)
 }
 function endTrip(){
- stopLiveWatch();liveStarting=false;setRestorePending(false);halt();started=false;delete P.resume;P.sessionView={screen:'home',mode:P.mode};syncJourney();if(tripCount){P.trips++;tripCount=0}save();progress();stopped=true;waitFor(mystery()?'Route ended. Your case stays open. Choose another route or review the evidence.':'Journey ended. Restart to travel again.');player()
+ stopLiveWatch();liveStarting=false;setRestorePending(false);halt();started=false;delete P.resume;promoteCheckpoint();P.sessionView={screen:'home',mode:P.mode};syncJourney();if(tripCount){P.trips++;tripCount=0}save();progress();stopped=true;waitFor(mystery()?'Route ended. Your case stays open. Choose another route or review the evidence.':'Journey ended. Restart to travel again.');player()
 }
 function advance(dt,travelRate=1){
  const zoomChanged=updateAutoZoom(dt,travelRate);
@@ -2881,7 +3027,7 @@ cv.onclick=e=>{
 for(let id of ['run','skip','blocked','finish','force','listen','seek','pace'])$(id).addEventListener('click',()=>requestAnimationFrame(draw));
 $('run').onclick=()=>{if(restorationPending){startTrip(true);return}if(stopped&&liveJourney){startLiveTrip();return}if(mystery()&&!P.caseNow){waitFor('Choose your difficulty and open a case first.');$('desk').scrollIntoView();return}if(stopped||(!started&&!trialMode&&P.resume&&!active))loadRoute();if(preview)cancel();if(!run&&!active&&!on('blocked'))activatePremium();run=!run;if(active?.replay){const a=active;if(!run&&!a.replayPaused){a.replayPaused=true;a.replayPausedAt=performance.now()}else if(run&&a.replayPaused){a.replayPauseTotal+=performance.now()-a.replayPausedAt;a.replayPaused=false}}cueControl();syncDesk();if(run){txt('run','Ⅱ Pause');sound();if(!on('blocked')){resumeSpeech(true);resumeRecording()}schedule()}else{txt('run','▶ Resume');pauseSpeech();pauseRecording();waitFor('Paused · trip clock frozen.')}};
 $('finish').onclick=endTrip;
-$('skip').onclick=()=>{if(active?.replay){finishReplay(false,'Replay stopped');return}if(active){seen.add(active.p.key);readyBacklog.delete(active.p.key)}cancel();quiet=0;pickDelay();checkpoint();refresh();waitFor('Skipped · no credit.')};
+$('skip').onclick=()=>{if(active?.replay){finishReplay(false,'Replay stopped');return}if(active){if(active.p.fixture)fixtureHeard.add(active.p.key);else seen.add(active.p.key);readyBacklog.delete(active.p.key)}cancel();quiet=0;pickDelay();checkpoint();refresh();waitFor('Skipped · no credit.')};
 $('listen').onclick=()=>{if(active){if(!active.audio){$('spoken').checked=true;let p=active.p;cancel();activatePremium();begin(p);return}return waitFor('A story is playing. Skip it before previewing.')}if(preview){cancel();return}if(!last||last.weak||on('blocked'))return;if(premiumMatch(last))requestPremiumSession();preview=true;txt('listen','Stop');if(!speak(last,ok=>{cancel();waitFor(ok?'Preview finished · no marker collected.':'Voice unavailable. Try a different voice.')}))cancel()};
 $('force').onclick=()=>{if(active||preview||on('blocked'))return waitFor('Playback busy or interrupted.');let a=extras()[0];if(!a)return waitFor(mystery()?'Open a case or review your existing evidence.':'No unused ambient content.');begin(a)};
 $('blocked').onchange=()=>{cueControl();if(on('blocked')){pauseSpeech();pauseRecording();waitFor('Audio interruption · no credit while blocked.')}else if(run||preview){resumeSpeech(true);resumeRecording();waitFor('Audio focus restored.')}};
@@ -2890,7 +3036,7 @@ $('plus').onclick=()=>{manualMap();lockedZoom=defaultZoom();scrollScale=Math.min
 $('profile').onclick=()=>{$('journal').open=true;$('journal').scrollIntoView({behavior:'smooth'})};
 $('seek').oninput=()=>{if(liveJourney)return waitFor('The route simulator is unavailable during a live journey.');cancel();clearRoad();pos=L*val('seek')/1000;locate();refresh();show(first());draw()};
 $('depth').onchange=()=>{refresh();if(!active&&last&&last.i!=null)show(last.marker?passage(last.i):extras()[0])};
-$('speed').oninput=()=>{locate();refresh();draw()};$('pace').onchange=()=>{$('cap').value=D.gaps[idx('pace')][1];pickDelay();refresh()};
+$('speed').oninput=()=>{locate();refresh();draw()};$('pace').onchange=()=>{$('cap').value=D.gaps[idx('pace')][1];pickDelay();syncExplorePace();refresh()};
 $('cap').oninput=()=>{pickDelay();refresh()};for(let id of ['auto','discovery','trivia'])$(id).onchange=()=>{refresh();draw()};
 $('dir').onchange=()=>{if(!liveJourney)loadRoute()};$('route').onchange=()=>{if(liveJourney)return;lockedZoom=null;scrollScale=1;$('speed').value=[3,11,24,28,14,36,55,50,65,65,55,50,40,65][idx('route')];loadRoute()};
 $('theme').onchange=()=>{P.realm=idx('theme')+2;change(P.realm)};
@@ -2918,7 +3064,7 @@ function savePrefs(){if(trialMode)return;
 function syncHome(){progress();
  let n=D.threshold.filter(v=>v<=P.score).length-1;txt('tier','Level '+(n+1)+' · '+D.rank[n]);txt('balance',P.score+' Milestones');$('xp').value=$('bar').value;txt('nextRank',$('level').textContent);
  txt('medal',markerCount()+' Mile Marker'+(markerCount()===1?'':'s')+' Collected');txt('totals',P.trips+' journey'+(P.trips===1?'':'s')+' finished');
- $('resumeTrip').hidden=!P.resume;txt('resumeTrip','Resume Journey')
+ promoteCheckpoint();$('resumeTrip').hidden=!P.resume;txt('resumeTrip',P.resume?.live?'Resume Live Journey':P.resume?'Resume Simulation':'Resume Journey')
 }
 function decorate(){cards()}
 function view(v){
@@ -2957,10 +3103,10 @@ let previewUntil=0;function player(){if(performance.now()<previewUntil&&!active)
  txt('current',t);$('current').title=t;
  let narrator=clipSession?.premium?premiumLabel(clipSession.provider):speechSession?'Browser Narrator':clipSession?'Recorded guide':p&&premiumMatch(p)?premiumLabel(premiumMatch(p).provider):'Browser Narrator';
  let playing=!!(active?.audio&&active.narrationStarted&&(clipSession?.state==='playing'||speechSession?.state==='speaking'));
- let status=on('blocked')?'Audio interrupted':active?.replayPaused||!run&&!active?.replay?'Journey paused'+(active?.audio?' · Narration paused':''):active?.leading?'Loading narration · Discovery chime':speechSession&&['interrupted','recovering','paused'].includes(speechSession.state)||clipSession&&['interrupted','recovering','paused','buffering'].includes(clipSession.state)?'Recovering audio · '+narrator:p?(active.audio?(playing?(active.replay?'Replaying · ':'Playing narration · ')+narrator:'Loading narration · '+narrator):'Silent story'):narrationUnavailable?'Audio unavailable · journey continues':ready.length?ready.length+' '+(ready.length===1?'story':'stories')+' ready to play':up?approachText(up):'Exploring';
+ let status=on('blocked')?'Audio interrupted':active?.replayPaused||!run&&!active?.replay?'Journey paused'+(active?.audio?' · Narration paused':''):active?.leading?'Loading narration · Discovery chime':active?.introPlaying?'Introducing the next story':speechSession&&['interrupted','recovering','paused'].includes(speechSession.state)||clipSession&&['interrupted','recovering','paused','buffering'].includes(clipSession.state)?'Recovering audio · '+narrator:p?(active.audio?(playing?(active.replay?'Replaying · ':'Playing narration · ')+narrator:'Loading narration · '+narrator):'Silent story'):narrationUnavailable?'Audio unavailable · journey continues':ready.length?ready.length+' '+(ready.length===1?'story':'stories')+' ready to play':up?approachText(up):'Exploring';
  if(active?.replayPaused)status='Replay paused';if(liveJourney&&!stopped&&!liveGpsGood()&&!active)status=liveStatus||'Waiting for GPS';txt('badge',status);updateQueueUI(ready);updateJournalReplay(status);
  let fmt=x=>Math.floor(x/60)+':'+String(Math.floor(x%60)).padStart(2,'0');
- let media=active&&!active.leading&&clipSession?.premium?clip:null,known=media&&Number.isFinite(media.duration)&&media.duration>0;
+ let media=active&&!active.leading&&!active.introPlaying&&clipSession?.premium?clip:null,known=media&&Number.isFinite(media.duration)&&media.duration>0;
  let n=known?media.duration:active?.duration||0,e=known?media.currentTime:active&&!active.leading?Math.max(0,clock-active.request):0;
  let narrationProgress=!!(active?.audio&&active.narrationStarted&&!active.leading);
  if(active?.replay&&!known)e=Math.max(0,Math.min(n,(performance.now()-active.replayStarted-(active.replayPaused?performance.now()-active.replayPausedAt:0)-active.replayPauseTotal)/1000));
@@ -2990,7 +3136,7 @@ function setup(i){
  routeHint();$('voiceset').open=false;startBuilder(i);settingUp=false
 }
 function startTrip(resume){
- if(!$('forgeForm').hidden)closeForge();let prev=resume?P.resume:null;if(prev?.live){halt();startLiveTrip(prev);return}
+ if(!$('forgeForm').hidden)closeForge();let prev=resume?P.resume:null;if(prev?.live){if(started)pauseTrip();started=false;halt();startLiveTrip(prev);return}
  setRestorePending(false);stopLiveWatch();liveStarting=false;liveJourney=false;halt();narrationUnavailable=false;previewUntil=0;
  if(prev){if(prev.mode===2){P.bookId=prev.bookId;installCustom()}if(prev.mode===1)P.forgeWorldId=worldById(prev.worldId||'glasswater').id;change(prev.mode);decorate();$('route').selectedIndex=prev.route;$('dir').selectedIndex=prev.direction;$('speed').value=prev.speed;$('travel').selectedIndex=prev.travel;$('destination').value=prev.destination||''}
  else{$('route').selectedIndex=idx('testRoute');$('speed').value=[3,3,11,[24,24,24,28,24,36,55,50,65,65,55,50,40,65][idx('route')]][idx('travel')];$('dir').selectedIndex=0}
@@ -3300,12 +3446,12 @@ function listBooks(){
  row.className='row';b.textContent='Edit · '+m.name;b.className='sp';del.textContent='Delete';
  b.onclick=()=>{blank();editing=m.key;$('pinName').value=m.name;$('words').value=m.text;$('pinNotes').value=m.notes||'';txt('savePin','Update marker');setPin(m.p);$('paper').scrollIntoView({block:'center'})};
  del.onclick=()=>{if(!confirm('Delete this personal marker? Its name, narration, notes and location will be removed from this journey. Collection history remains.'))return;
-  const before=draft.pins,priorResume=P.resume,bookId=draft.id;draft.pins=before.filter(a=>a.key!==m.key);
+  const before=draft.pins,priorResume=P.resume,priorParked=P.parkedResume,bookId=draft.id;draft.pins=before.filter(a=>a.key!==m.key);
   if(!persistBook()){draft.pins=before;return}if(editing===m.key)blank();
   $('markerUndo').hidden=false;$('markerUndo').onclick=()=>{
    if(draft.id!==bookId||draft.pins.some(p=>p.key===m.key)){txt('notice','Cannot undo in this journey.');return}
-   const current=draft.pins,resume=P.resume;draft.pins=[...current];draft.pins.splice(Math.min(before.indexOf(m),current.length),0,m);if(priorResume?.bookId===bookId&&resume?.bookId===bookId)P.resume=priorResume;
-   if(!persistBook()){draft.pins=current;P.resume=resume;return}$('markerUndo').hidden=true;txt('notice','Marker restored.')
+   const current=draft.pins,resume=P.resume,parked=P.parkedResume;draft.pins=[...current];draft.pins.splice(Math.min(before.indexOf(m),current.length),0,m);if(priorResume?.bookId===bookId&&resume?.bookId===bookId&&!!priorResume.live===!!resume.live)P.resume=priorResume;if(priorParked?.bookId===bookId&&parked?.bookId===bookId&&!!priorParked.live===!!parked.live)P.parkedResume=priorParked;
+   if(!persistBook()){draft.pins=current;P.resume=resume;P.parkedResume=parked;return}$('markerUndo').hidden=true;txt('notice','Marker restored.')
   };txt('notice','Marker deleted. You can undo while editing this journey.')
  };
  let find=document.createElement('button');find.textContent='Show on map';find.onclick=()=>{scrollToM(projectRoute(m).along);$('paper').scrollIntoView({block:'center'})};
@@ -3322,14 +3468,16 @@ function openBook(id){
 }
 function persistBook(){
  stopPreview();draft.name=$('bookName').value.trim()||D.routes[draft.route].name;$('bookName').value=draft.name;
- let old=P.books,prior=P.bookId,priorResume=P.resume;
+ let old=P.books,prior=P.bookId,priorResume=P.resume,priorParked=P.parkedResume;
  P.books=[structuredClone(draft),...P.books.filter(b=>b.id!==draft.id)];P.bookId=draft.id;
- if(P.resume?.bookId===draft.id){
+ for(const slot of ['resume','parkedResume']){
+ const r=P[slot];if(r?.bookId!==draft.id)continue;
  const valid=new Set(draft.pins.map(m=>m.key));
- P.resume={...P.resume,visited:(P.resume.visited||[]).filter(k=>valid.has(k)),seen:P.resume.seen.filter(k=>valid.has(k)),finished:(P.resume.finished||[]).filter(k=>valid.has(k))};
- if(priorResume.route!==draft.route)delete P.resume
+ if(r.route!==draft.route)P[slot]=null;
+ else P[slot]={...r,visited:(r.visited||[]).filter(k=>valid.has(k)),seen:(r.seen||[]).filter(k=>valid.has(k)),finished:(r.finished||[]).filter(k=>valid.has(k)),readyBacklog:(r.readyBacklog||[]).filter(k=>valid.has(k)),backlog:(r.backlog||[]).filter(([k])=>valid.has(k))}
  }
- try{localStorage.setItem(key,JSON.stringify(P))}catch{P.books=old;P.bookId=prior;P.resume=priorResume;txt('notice','Could not save. Check browser storage and try again.');return false}
+ promoteCheckpoint();
+ try{localStorage.setItem(key,JSON.stringify(P))}catch{P.books=old;P.bookId=prior;P.resume=priorResume;P.parkedResume=priorParked;txt('notice','Could not save. Check browser storage and try again.');return false}
  installCustom();indexRoad();refresh();listBooks();draw();txt('notice','Saved locally · '+draft.pins.length+' markers');return true
 }
 function activateEditor(){
@@ -3401,7 +3549,7 @@ function restart(atBeginning){
  started=false;loadRoute();started=true;checkpoint();syncJourney();player();view('lab')
 }
 function forgetSimulation(){
- if(liveStarting||liveJourney&&!stopped||P.resume?.live){waitFor('End the live journey before resetting simulator history.');return}
+ if(liveStarting||liveJourney&&!stopped||savedCheckpoint(true)){waitFor('End the saved live journey before resetting shared simulator history.');return}
  if(!confirm('Reset Simulation History? Clear simulator visits, saved playback position and heard versions. Keep your journal, lifetime totals, rewards, settings and custom journeys.'))return;
  if(trialMode)leaveTrial();
  halt();started=false;delete P.resume;P.hearings={};for(const k in P.done)if(k.startsWith('0:'))delete P.done[k];
@@ -3432,7 +3580,7 @@ function initAudio(){
  a.checked=+a.value===mixState.source;a.onchange=()=>{mixState.source=+a.value;sync()}
  }
  $('film').checked=mixState.film;$('film').onchange=()=>{mixState.film=on('film');sync()};sync();
- $('gear').onclick=()=>{syncJourney();$('settings').showModal()};
+ $('gear').onclick=()=>{syncJourney();syncExplorePace();$('settings').showModal()};
  for(let b of document.querySelectorAll('.closePane'))b.onclick=()=>b.closest('dialog').close();
  for(let b of document.querySelectorAll('.audioLink'))b.onclick=()=>{$('settings').close();$('mix').showModal()};
  for(let b of document.querySelectorAll('.labLink'))b.onclick=()=>{$('settings').close();view('lab')};
@@ -3493,7 +3641,7 @@ function rememberBuilder(){
  P.builderPrefs[P.mode]={route:idx('testRoute'),travel:idx('travel'),destination:$('destination').value,worldId:P.mode===1?P.forgeWorldId:null,bookId:P.mode===2?P.bookId:null};save()
 }
 function builderStart(live=false){
- if(P.resume&&!confirm('Starting a new journey replaces the unfinished journey checkpoint. Your saved places and collections remain. Continue?'))return;
+ if(live===true&&savedCheckpoint(true)&&!confirm('Starting a new live journey replaces your unfinished live journey. Your simulation, saved places and collections remain. Continue?'))return;
  if(P.mode===2){
   if(!draft)return;
   if(P.createDraft&&!['ready','editor'].includes(builderStep)&&!confirm('Replace the unfinished Create draft with this journey?'))return;
@@ -3571,7 +3719,9 @@ function renderBuilder(){
  }
  if(builderStep==='start'){
   head('Ready to explore?','Discover stories nearby with your device location.');
-  jbAction('Start Live Journey',()=>{if(!liveStarting)builderStart(true)},true);jbAction('Simulate a Journey · no GPS',()=>{if(liveStarting){stopLiveWatch();liveStarting=false;liveResume=null}testingSetup=true;mode(3);jbGo('travel')});return
+  jbAction('Start Live Journey',()=>{if(!liveStarting)builderStart(true)},true);jbAction('Simulate a Journey · no GPS',()=>{if(liveStarting){stopLiveWatch();liveStarting=false;liveResume=null}testingSetup=true;mode(3);jbGo('travel')});
+  if(savedCheckpoint(true)?.mode===P.mode)jbAction('Resume Live Journey',()=>resumeCheckpoint(true));
+  if(savedCheckpoint(false)?.mode===P.mode)jbAction('Resume Simulation',()=>resumeCheckpoint(false));return
  }
  if(builderStep==='route'){
   head('Where are we headed?',P.mode===2&&builderBookChosen?'This saved journey uses its original route.':'Choose a test route. No GPS is needed.');
@@ -3590,17 +3740,27 @@ function renderBuilder(){
   jbAction('Open Mile Marker editor',()=>{builderEditReturn='ready';jbGo('editor')});return
  }
 }
+function syncExplorePace(){
+ for(const id of ['builderPace','settingsPace']){
+  const select=$(id);if(!select)continue;
+  for(const old of select.querySelectorAll('[data-legacy]'))old.remove();
+  const current=idx('pace');
+  if(current===0||current===2){const option=new Option(current===0?'Off (saved setting)':'Relaxed (saved setting)',String(current));option.dataset.legacy='true';select.add(option)}
+  select.value=String(current)
+ }
+}
 function initBuilder(){
  // Existing engine-owned controls move rather than being duplicated.
  $('builderEditor').append($('studio'));$('builderRoute').append($('testRoute').parentElement);
  // bookName MUST remain in DOM when leaving ready; park the real label in the editor until it is needed.
  const fields=$('prefsFields');fields.append($('destination').parentElement,document.querySelector('#legacySetup .preference'),$('voiceset'),$('forgeExtras'));
  const audio=document.createElement('button');audio.type='button';audio.textContent='Journey audio & sound effects';audio.className='audioLink';fields.prepend(audio);
- const exp=document.createElement('details');exp.id='extraExplorePrefs';exp.innerHTML='<summary>Between discoveries</summary><label>Extra narration frequency<select id="builderPace"><option value="0">Off</option><option value="1">Occasional</option><option value="2">Relaxed</option><option value="3">Balanced</option><option value="4">Frequent</option></select></label><label><input type="checkbox" id="builderTrivia"> Local fact fallback</label>';fields.append(exp);
- $('builderPace').onchange=()=>{$('pace').selectedIndex=Number($('builderPace').value);$('pace').dispatchEvent(new Event('change'))};
+ const exp=document.createElement('details');exp.id='extraExplorePrefs';exp.innerHTML='<summary>Between discoveries</summary><label>Story frequency<select id="builderPace"><option value="1">Quiet</option><option value="3">Balanced</option><option value="4">Frequent</option></select></label><label><input type="checkbox" id="builderTrivia"> Local fact fallback</label>';fields.append(exp);
+ for(const id of ['builderPace','settingsPace'])$(id).onchange=()=>{$('pace').selectedIndex=Number($(id).value);$('pace').dispatchEvent(new Event('change'))};
+ $('geoFixtures').onchange=()=>{fixtureHeard.clear();geographicFixtures=on('geoFixtures')&&!liveJourney?buildGeographicFixtures():[];fixtureRoute=route;fixtureDirection=idx('dir');if(on('geoFixtures')&&!geographicFixtures.length){$('geoFixtures').checked=false;note('Fixtures require an active simulated route with room ahead.',true)}refresh()};
  $('builderTrivia').onchange=()=>{$('trivia').checked=$('builderTrivia').checked;$('trivia').dispatchEvent(new Event('change'))};
  $('forgeDialog').append($('forgeForm'));$('forgeDialog').addEventListener('cancel',e=>{e.preventDefault();closeForge()});
- $('builderPrefs').onclick=()=>{$('forgeExtras').hidden=P.mode!==1;$('extraExplorePrefs').hidden=P.mode!==0;$('destination').parentElement.hidden=P.mode===2;$('builderPace').value=String(idx('pace'));$('builderTrivia').checked=on('trivia');if(P.mode===1)syncForge();$('journeyPrefs').showModal()};
+ $('builderPrefs').onclick=()=>{$('forgeExtras').hidden=P.mode!==1;$('extraExplorePrefs').hidden=P.mode!==0;$('destination').parentElement.hidden=P.mode===2;syncExplorePace();$('builderTrivia').checked=on('trivia');if(P.mode===1)syncForge();$('journeyPrefs').showModal()};
  const closePrefs=()=>{$('journeyPrefs').close();if(P.mode!==2){P.builderPrefs[P.mode]={...(P.builderPrefs[P.mode]||{}),destination:$('destination').value};save()}};
  $('prefsClose').onclick=$('prefsDone').onclick=closePrefs;
  $('builderEditorBack').onclick=()=>{if(editPoint||$('pinName').value.trim()||$('words').value.trim()||$('pinNotes').value.trim()){if(!confirm('Leave the unsaved marker?'))return;blank()}if(($('bookName').value.trim()||draft?.pins.length)&&!persistBook())return;jbGo(builderEditReturn)};
@@ -3628,9 +3788,9 @@ function placeTransaction(undo){
 function deleteJourney(id){
  const target=P.books.find(b=>b.id===id);if(!target)return false;
  if(!confirm('Delete "'+target.name+'" and its personal markers? The saved resume for this journey will also be removed. Collection history, saved places, worlds and other journeys remain.'))return false;
- const oldBooks=P.books,oldResume=P.resume,oldBookId=P.bookId;
- P.books=P.books.filter(b=>b.id!==id);if(P.resume?.bookId===id)delete P.resume;if(P.bookId===id)P.bookId='';
- if(!placeTransaction(()=>{P.books=oldBooks;P.resume=oldResume;P.bookId=oldBookId})){alert('Could not delete the journey. Check browser storage.');return false}
+ const oldBooks=P.books,oldResume=P.resume,oldParked=P.parkedResume,oldBookId=P.bookId;
+ P.books=P.books.filter(b=>b.id!==id);if(P.resume?.bookId===id)delete P.resume;if(P.parkedResume?.bookId===id)delete P.parkedResume;promoteCheckpoint();if(P.bookId===id)P.bookId='';
+ if(!placeTransaction(()=>{P.books=oldBooks;P.resume=oldResume;P.parkedResume=oldParked;P.bookId=oldBookId})){alert('Could not delete the journey. Check browser storage.');return false}
  if(oldResume?.bookId===id){halt();started=false}
  installCustom();syncJourney();syncHome();return true
 }
@@ -3638,9 +3798,9 @@ function renameJourney(id){
  const target=P.books.find(b=>b.id===id);if(!target)return;
  const value=prompt('Journey name',target.name);if(value===null)return;
  const name=value.trim().slice(0,75);if(!name){alert('Enter a journey name.');return}
- const oldBooks=P.books,oldResume=P.resume;P.books=P.books.map(b=>b.id===id?{...b,name}:b);
- if(P.resume?.bookId===id&&P.resume.destination===target.name)P.resume={...P.resume,destination:name};
- if(!placeTransaction(()=>{P.books=oldBooks;P.resume=oldResume})){alert('Could not rename the journey. Check browser storage.');return}
+ const oldBooks=P.books,oldResume=P.resume,oldParked=P.parkedResume;P.books=P.books.map(b=>b.id===id?{...b,name}:b);
+ for(const slot of ['resume','parkedResume'])if(P[slot]?.bookId===id&&P[slot].destination===target.name)P[slot]={...P[slot],destination:name};
+ if(!placeTransaction(()=>{P.books=oldBooks;P.resume=oldResume;P.parkedResume=oldParked})){alert('Could not rename the journey. Check browser storage.');return}
  syncJourney();renderJournal()
 }
 function markFeedback(text){clearTimeout(markTimer);txt('markStatus',text);$('markStatus').hidden=false;markTimer=setTimeout(()=>$('markStatus').hidden=true,2800)}
@@ -3674,7 +3834,7 @@ function renderJournal(){
  for(const b of P.books){
   const row=document.createElement('details'),summary=document.createElement('summary');row.className='journeyRow';summary.textContent=b.name+' · '+b.pins.length+' personal markers · Manage';row.append(summary);
   const action=(label,fn)=>{const button=document.createElement('button');button.type='button';button.textContent=label;button.onclick=fn;row.append(button);return button};
-  const resume=action('Resume',()=>startTrip(true));resume.disabled=P.resume?.bookId!==b.id;
+  const saved=[P.resume,P.parkedResume].find(r=>r?.bookId===b.id);const resume=action('Resume',()=>{if(saved)resumeCheckpoint(!!saved.live)});resume.disabled=!saved;
   action('Rename',()=>renameJourney(b.id));
   action('Restart',()=>{if(!confirm('Start this journey again? Collection history and saved markers stay intact.'))return;setup(2);openBook(b.id);builderStart(true)});
   action('Edit personal markers',()=>{setup(2);chooseBuilderBook(b.id,true)});
@@ -3768,6 +3928,7 @@ function expireBacklog(rows){
  const byKey=new Map(rows.map(q=>[q.s.key,q]));
  for(const key of new Set([...readyBacklog,...held.keys()])){
   const q=byKey.get(key);
+  if(q&&P.mode===0&&(expiredGeo.has(key)||heardGeoGroups.has(q.s.subjectId||key))){readyBacklog.delete(key);held.delete(key);deferred.delete(key);continue}
   if(q&&included(q.i)&&withinCatchup(q))continue;
   if(q&&included(q.i)&&!withinCatchup(q)&&key!==active?.p.key&&!seen.has(key)&&!finishedKeys.has(key)&&!automaticHold(key)&&!skipStory(key)&&eligibleText(q)){
    const id=hid(key);
@@ -3781,13 +3942,19 @@ function expireBacklog(rows){
   note('Expired distant queued marker · '+(q?.s.name||key),true)
  }
 }
+function automaticStoryAllowed(q){
+ return !automaticHold(q.s.key)&&!expiredGeo.has(q.s.key)&&!heardGeoGroups.has(q.s.subjectId||q.s.key)&&
+  (idx('pace')!==1||q.s.grade>=8)&&(!isArea(q.i)||areaReady(q.i))
+}
 function availableMarkers(manual=true){
  if(restorationPending||!route||!loc||mystery()||trialMode||liveJourney&&!liveGpsGood())return [];
  const rows=geography(),byKey=new Map(rows.map(q=>[q.s.key,q]));expireBacklog(rows);
- const valid=q=>q&&regionVisible(q.i)&&(manual||!automaticHold(q.s.key))&&!skipStory(q.s.key)&&!seen.has(q.s.key)&&eligibleText(q)&&q.s.key!==active?.p.key;
- const retained=[...readyBacklog].map(k=>byKey.get(k)).filter(q=>q&&included(q.i)&&withinCatchup(q)&&(manual||!automaticHold(q.s.key))&&!skipStory(q.s.key)&&!seen.has(q.s.key)&&eligibleText(q)&&q.s.key!==active?.p.key);
+ const valid=q=>q&&regionVisible(q.i)&&(manual||P.mode!==0||automaticStoryAllowed(q))&&!skipStory(q.s.key)&&!seen.has(q.s.key)&&eligibleText(q)&&q.s.key!==active?.p.key;
+ const retained=[...readyBacklog].map(k=>byKey.get(k)).filter(q=>q&&included(q.i)&&withinCatchup(q)&&(manual||P.mode!==0||automaticStoryAllowed(q))&&!skipStory(q.s.key)&&!seen.has(q.s.key)&&eligibleText(q)&&q.s.key!==active?.p.key);
  const fresh=rows.filter(q=>valid(q)&&withinCatchup(q)&&(q.ready||manual&&q.unlocked));
- const all=[...retained,...fresh].sort((a,b)=>a.d*(a.ahead?1:1.25)-b.d*(b.ahead?1:1.25)),used=new Set();
+ const rank=q=>P.mode!==0?0:q.s.center?2:q.s.highway?1:0;
+ const score=q=>q.d*(q.ahead?1:1.25)-Math.max(0,(q.s.grade||0)-6)*30;
+ const all=[...retained,...fresh].sort((a,b)=>rank(a)-rank(b)||score(a)-score(b)),used=new Set();
  return all.filter(q=>{if(used.has(q.s.key))return false;used.add(q.s.key);return true}).map(q=>passage(q.i)).filter(p=>p&&!p.weak);
 }
 function upcomingMarkers(){
