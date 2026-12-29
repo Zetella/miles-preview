@@ -132,3 +132,55 @@ Candidate scoring explanations and rejection reasons:
         for c in t["evaluatedCandidates"][:20]:
             print(" ", c["name"], c["decision"], c["rejectionReason"], c["scores"], c["explanation"])
     PY
+
+
+### Phase 3C.1 — recovery and restart
+
+Gemini pilot requests now report the current place, operation, reservation,
+retry, checkpoint hit and recorded cost. The model-specific
+`phase3c.gemini.thinkingByModel` map supports model-appropriate thinking settings;
+`outputTokensByTask` controls initial output ceilings, and `maxAttempts` (default 2,
+maximum 3) bounds retries. Gemini counts thinking tokens against the output
+ceiling, so an overly small ceiling can truncate structured output. See
+[Google's thinking guide](https://docs.cloud.google.com/gemini/platform/models/capabilities/thinking).
+Unknown models use their default thinking settings unless configured explicitly.
+
+A 402 is not retried automatically: fund the account and run the identical
+authorized command again. A 429 or malformed/truncated JSON is retried only with
+a new budget reservation. A received invalid response is still accounted for,
+including reported thinking tokens. When usage is missing, the reservation
+estimate is recorded, not zero. A timeout or unknown billing outcome records a
+conservative estimate and blocks automatic or subsequent identical retries;
+an interrupted open attempt remains held. Reconcile with AI Studio before
+operator resolution; do not delete ledger entries. Old releases made before
+3C.1 cannot be assumed to reflect actual provider billing.
+
+Successful structured payloads are stored atomically with their settlement in
+the local ledger, so a restart can recover the result without repeating the
+paid request. The pilot also has an atomic per-place checkpoint under
+`state/phase3c-pilots/`. Run the same command with unchanged input reports,
+model configuration and world settings to resume; completed Explore and
+Imagine places are skipped. Pilot world memory remains in its draft checkpoint
+rather than overwriting the shared world. Semantic validation failures stop the
+pilot and retain completed work; no invalid narration is published.
+
+Preview costs now use the initial output ceilings as planning estimates, not
+guaranteed final charges; each retry passes the existing daily, monthly,
+per-request and pilot limits. A cost overrun is recorded and pauses spending.
+All paid calls remain disabled by default. Run offline validation first:
+
+```bash
+cd ~/miles-preview/content-engine
+python3 -m unittest discover -s tests -t .
+python3 -m miles_content validate
+python3 -m miles_content phase3c-pilot \
+  --phase3a-report state/thomaston-phase3a-v2.json \
+  --discovery-report state/thomaston-discovery-v2.json \
+  --provider gemini \
+  --out state/thomaston-phase3c-pilot-preview.json
+```
+
+Keep the budget ledger and checkpoints private and backed up; they contain
+generated draft data and accounting history. They contain no API keys.
+Historical successful requests from 3C do not have the new atomic payload
+checkpoints, so not all historical generation can be recovered.
