@@ -19,6 +19,10 @@
 16. **Research success and evidence sufficiency are separate dimensions.** Successful source retrieval can still produce insufficient factual evidence.
 17. **Imagine suitability is independent of factual depth.** Geographic and worldbuilding potential can justify Imagine eligibility even when Explore factual narration is rejected.
 18. **Skipped/deferred reporting is explicit.** Phase runs must report all unprocessed candidates with a reason (for example max-place cap or deterministic low-story prefilter).
+19. **Worlds are persistent, versioned and extensible.** Phase 3B stores world definitions with flexible JSON config/bible sections so new world attributes can be added without application code changes.
+20. **Fiction is geography-linked but fact-separated.** Imagine drafts keep real place IDs/coordinates while storing world-specific fictional interpretations and never altering factual Explore content.
+21. **Consistency uses persistent memory + contradiction checks.** Recurring entities and place-level lore are tracked per world and validated for contradictions before accepting new Imagine drafts.
+22. **Manual review reporting must reflect needs-review outcomes.** Phase 3B reports manual-review requirements independently of queue dedupe state to avoid false zero-review summaries.
 
 ## Unresolved architectural issues (resolve before Phase 2/3)
 1. **Array-index coupling in `index.html`.** Marker photos (`credits.tsv`), embedded recordings (`recordings[p.i+1]`) and route stops use `D.sites` indexes. Inserting or reordering sites would break them; new sites must be appended until Phase 3 removes the coupling.
@@ -40,3 +44,4 @@
 17. **Partial-source safety on apply.** Draft merge (`discover --apply`) is blocked when any source fails unless an operator explicitly opts in with `--allow-partial-sources`.
 18. **Reliability and story value are scored separately.** A source can be trustworthy but still low storytelling value (for example ordinary administrative entities), so rank uses distinct source-reliability and storytelling-potential components.
 19. **Low-priority institutional defaults.** Ordinary schools, administrative organizations, radio stations, utility structures and cemeteries start with reduced priority unless additional significance evidence appears.
+20. **World memory store is local JSON state.** Current Phase 3B persistence is file-backed under `content-engine/state/`; moving to a hosted transactional store is deferred with the same world/version and cache-key semantics.

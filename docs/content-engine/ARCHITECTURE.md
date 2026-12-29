@@ -1,6 +1,6 @@
 # Miles Content Engine: architecture (Phase 1 foundation)
 
-Status: foundation + Phase 2 discovery pipeline + Phase 3A qualification/research/narration drafts.
+Status: foundation + Phase 2 discovery pipeline + Phase 3A qualification/research + Phase 3B worldbuilding imagine drafts.
 Nothing here calls paid APIs, deploys infrastructure or changes `index.html`.
 
 ## 1. What exists today (inspection)
@@ -152,3 +152,25 @@ Runtime state (`content-engine/state/`) is git-ignored.
   - targeted **deep research retry** for promising but insufficient-evidence candidates,
   - independent **Imagine suitability** scoring based on geographic/worldbuilding affordances,
   - explicit reporting of **skipped** and **deferred** candidates and reasons.
+
+## 12. Imagine worldbuilding engine (Phase 3B)
+
+- `python3 -m miles_content phase3b --phase3a-report <phase3a-report.json> --out <phase3b-report.json>`
+  consumes Phase 3A.1 outcomes and keeps factual Explore eligibility independent from fictional Imagine eligibility.
+- Persistent world data is file-backed in `content-engine/state/worlds/` with world `id`, `version`,
+  extensible `config`, and an extensible world bible (`kingdomsAndTerritories`, factions, events, characters,
+  creatures, magic systems, technology levels, currency, cultural traditions, naming conventions, geography,
+  and user vocabulary/preferences).
+- Default fictional world remains `glasswater-marches` (enchanted realms archetype). Additional built-in
+  archetypes: medieval kingdoms, steam and sorcery, ancient realms, plus custom user worlds.
+- Real geography is preserved. Place IDs and coordinates come from shared place records/discovery data,
+  while each world stores an independent fictional interpretation per place.
+- Consistency is enforced with persistent world memory (places, characters, factions, territories) and
+  contradiction checks (for example changing a recurring character's faction).
+- Provider-independent Imagine narration generation is introduced (`ImagineNarrationProvider`) with a mock
+  implementation, currently generating standard narration by default while supporting short/extended/regional variants.
+- Caches avoid duplicate generation and API spend risk by keying drafts on:
+  `placeId + worldId + worldVersion + variant + perspective + world config digest`.
+- Review reporting distinguishes `accepted`, `rejected`, `deferred_for_automatic_reassessment`,
+  and `requires_manual_review`, resolving the prior ambiguity where `needs_review` outcomes could appear
+  with zero manual-review count.

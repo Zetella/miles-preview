@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from miles_content import discovery, jobs, legacy, phase3a, publish, schema
+from miles_content import discovery, jobs, legacy, phase3a, phase3b, publish, schema
 from miles_content.audio_keys import GEMINI_PROFILE, NEURAL2_PROFILE, cache_key
 from miles_content.budget import Budget, BudgetError, usd_to_micro
 from miles_content.config import load_config
@@ -811,6 +811,302 @@ class Phase3ATests(unittest.TestCase):
         self.assertEqual(result["skipped"][0]["placeId"], "batch-4")
         self.assertEqual(len(result["deferred"]), 1)
         self.assertEqual(result["deferred"][0]["placeId"], "batch-2")
+
+
+class Phase3BTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.config = load_config()
+        self.world_store = phase3b.WorldStore(Path(self.tmp.name) / "worlds")
+        self.interp_cache = phase3b.FictionInterpretationCache(Path(self.tmp.name) / "interp-cache")
+        self.narr_cache = phase3b.ImagineNarrationCache(Path(self.tmp.name) / "narr-cache")
+        self.jobs = jobs.JobStore(Path(self.tmp.name) / "jobs.json")
+
+    def _place(self, pid, name, lon=-84.31, lat=32.89):
+        return {
+            "id": pid,
+            "kind": "marker",
+            "name": name,
+            "location": [lon, lat],
+            "attributes": {"discovery": {"category": "historic_site", "targetMode": "highway_corridor"}},
+            "sources": [{"type": "wikidata", "ref": "Q1", "url": "https://example.test/Q1"}],
+            "validation": {"status": "unvalidated"},
+            "publication": {"status": "draft"},
+        }
+
+    def _phase3a_row(self, pid, *, imagine="accepted", explore="accepted", sufficiency="ok", queued=False):
+        return {
+            "placeId": pid,
+            "research": {"sufficiencyStatus": sufficiency},
+            "assessment": {"explore": {"outcome": explore}, "imagine": {"outcome": imagine}},
+            "queuedForReview": queued,
+            "reviewReasons": [],
+        }
+
+    def test_multiple_worlds_can_interpret_same_place_differently(self):
+        place = self._place("same-place", "Stone Bridge")
+        base = {"same-place": place}
+        world_a = self.world_store.get_or_create("glasswater-marches", archetype="enchanted_realms")
+        world_b = self.world_store.get_or_create("iron-crown", archetype="medieval_kingdoms")
+        report = {"results": [self._phase3a_row("same-place")]}
+        a = phase3b.run_phase3b_batch(
+            phase3a_report=report,
+            world=world_a,
+            base_places=base,
+            interpretation_cache=self.interp_cache,
+            narration_cache=self.narr_cache,
+            provider=phase3b.MockImagineNarrationProvider(),
+            config=self.config,
+            jobs=self.jobs,
+        )
+        b = phase3b.run_phase3b_batch(
+            phase3a_report=report,
+            world=world_b,
+            base_places=base,
+            interpretation_cache=self.interp_cache,
+            narration_cache=self.narr_cache,
+            provider=phase3b.MockImagineNarrationProvider(),
+            config=self.config,
+            jobs=self.jobs,
+        )
+        self.assertNotEqual(
+            a["results"][0]["fictionalInterpretation"]["fictionalPlaceName"],
+            b["results"][0]["fictionalInterpretation"]["fictionalPlaceName"],
+        )
+
+    def test_world_memory_persists_across_runs(self):
+        place = self._place("memory-place", "River Mill")
+        world = self.world_store.get_or_create("memory-world", archetype="enchanted_realms")
+        report = {"results": [self._phase3a_row("memory-place")]}
+        first = phase3b.run_phase3b_batch(
+            phase3a_report=report,
+            world=world,
+            base_places={"memory-place": place},
+            interpretation_cache=self.interp_cache,
+            narration_cache=self.narr_cache,
+            provider=phase3b.MockImagineNarrationProvider(),
+            config=self.config,
+            jobs=self.jobs,
+        )
+        self.world_store.save(world)
+        loaded = self.world_store.load("memory-world")
+        self.assertIn("memory-place", loaded["memory"]["places"])
+        second = phase3b.run_phase3b_batch(
+            phase3a_report=report,
+            world=loaded,
+            base_places={"memory-place": place},
+            interpretation_cache=self.interp_cache,
+            narration_cache=self.narr_cache,
+            provider=phase3b.MockImagineNarrationProvider(),
+            config=self.config,
+            jobs=self.jobs,
+        )
+        self.assertEqual(first["results"][0]["fictionalInterpretation"]["fictionalPlaceName"],
+                         second["results"][0]["fictionalInterpretation"]["fictionalPlaceName"])
+
+    def test_consistent_recurring_terms_and_characters(self):
+        place = self._place("term-place", "North Gate")
+        world = self.world_store.get_or_create(
+            "vocab-world",
+            archetype="custom",
+            config_overrides={"vocabulary": ["stormglass", "windward sigil"]},
+        )
+        report = {"results": [self._phase3a_row("term-place")]}
+        out = phase3b.run_phase3b_batch(
+            phase3a_report=report,
+            world=world,
+            base_places={"term-place": place},
+            interpretation_cache=self.interp_cache,
+            narration_cache=self.narr_cache,
+            provider=phase3b.MockImagineNarrationProvider(),
+            config=self.config,
+            jobs=self.jobs,
+        )
+        interp = out["results"][0]["fictionalInterpretation"]
+        self.assertIn("stormglass", " ".join(interp["worldVocabulary"]).lower())
+        self.assertEqual(len(interp["importantCharacters"]), 1)
+
+    def test_detects_contradictory_lore(self):
+        world = self.world_store.get_or_create("conflict-world", archetype="custom")
+        world["memory"]["characters"]["Captain Ilyra"] = {"faction": "River Lantern Guild"}
+        interpretation = {
+            "placeId": "x",
+            "fictionalPlaceName": "X",
+            "locationClassification": "waypoint",
+            "regionalAffiliations": ["A"],
+            "importantCharacters": [{"name": "Captain Ilyra", "faction": "March Wardens"}],
+        }
+        issues = phase3b.detect_lore_contradictions(world, interpretation)
+        self.assertEqual(issues[0]["type"], "character_faction_conflict")
+
+    def test_explore_and_imagine_remain_independent(self):
+        place = self._place("independent", "Split Outcome")
+        world = self.world_store.get_or_create("independent-world", archetype="custom")
+        out = phase3b.run_phase3b_batch(
+            phase3a_report={"results": [self._phase3a_row("independent", imagine="accepted", explore="rejected")]},
+            world=world,
+            base_places={"independent": place},
+            interpretation_cache=self.interp_cache,
+            narration_cache=self.narr_cache,
+            provider=phase3b.MockImagineNarrationProvider(),
+            config=self.config,
+            jobs=self.jobs,
+        )
+        row = out["results"][0]
+        self.assertEqual(row["phase3aExploreOutcome"], "rejected")
+        self.assertEqual(row["phase3aImagineOutcome"], "accepted")
+        self.assertIsNotNone(row["narrationRecord"])
+
+    def test_geographic_id_and_coordinate_preservation(self):
+        place = self._place("geo-id", "Coordinate Keep", lon=-84.2, lat=32.91)
+        world = self.world_store.get_or_create("geo-world", archetype="custom")
+        out = phase3b.run_phase3b_batch(
+            phase3a_report={"results": [self._phase3a_row("geo-id")]},
+            world=world,
+            base_places={"geo-id": place},
+            interpretation_cache=self.interp_cache,
+            narration_cache=self.narr_cache,
+            provider=phase3b.MockImagineNarrationProvider(),
+            config=self.config,
+            jobs=self.jobs,
+        )
+        self.assertEqual(out["results"][0]["placeId"], "geo-id")
+        self.assertEqual(out["results"][0]["location"], [-84.2, 32.91])
+
+    def test_cache_reuse_prevents_duplicate_generation(self):
+        place = self._place("cache-place", "Cache Crossing")
+        world = self.world_store.get_or_create("cache-world", archetype="custom")
+        report = {"results": [self._phase3a_row("cache-place")]}
+        first = phase3b.run_phase3b_batch(
+            phase3a_report=report,
+            world=world,
+            base_places={"cache-place": place},
+            interpretation_cache=self.interp_cache,
+            narration_cache=self.narr_cache,
+            provider=phase3b.MockImagineNarrationProvider(),
+            config=self.config,
+            jobs=self.jobs,
+        )
+        second = phase3b.run_phase3b_batch(
+            phase3a_report=report,
+            world=world,
+            base_places={"cache-place": place},
+            interpretation_cache=self.interp_cache,
+            narration_cache=self.narr_cache,
+            provider=phase3b.MockImagineNarrationProvider(),
+            config=self.config,
+            jobs=self.jobs,
+        )
+        self.assertEqual(first["counts"]["generatedNarrations"], 1)
+        self.assertGreaterEqual(second["counts"]["cacheHits"], 2)
+
+    def test_review_and_defer_reporting_distinctions(self):
+        places = {
+            "a": self._place("a", "Accepted"),
+            "b": self._place("b", "Rejected"),
+            "c": self._place("c", "Deferred"),
+            "d": self._place("d", "Needs Review"),
+        }
+        report = {
+            "results": [
+                self._phase3a_row("a", imagine="accepted"),
+                self._phase3a_row("b", imagine="rejected"),
+                self._phase3a_row("c", imagine="needs_review", sufficiency="insufficient_evidence"),
+                self._phase3a_row("d", imagine="needs_review", sufficiency="ok"),
+            ]
+        }
+        world = self.world_store.get_or_create("review-world", archetype="custom")
+        out = phase3b.run_phase3b_batch(
+            phase3a_report=report,
+            world=world,
+            base_places=places,
+            interpretation_cache=self.interp_cache,
+            narration_cache=self.narr_cache,
+            provider=phase3b.MockImagineNarrationProvider(),
+            config=self.config,
+            jobs=self.jobs,
+        )
+        self.assertEqual(out["reviewReporting"]["accepted"], 1)
+        self.assertEqual(out["reviewReporting"]["rejected"], 1)
+        self.assertEqual(out["reviewReporting"]["deferred_for_automatic_reassessment"], 1)
+        self.assertEqual(out["reviewReporting"]["requires_manual_review"], 1)
+
+    def test_custom_world_configuration_and_vocabulary(self):
+        place = self._place("custom-world-place", "Custom Place")
+        world = self.world_store.get_or_create(
+            "custom-world",
+            archetype="custom",
+            config_overrides={
+                "namingConventions": {"styles": ["prefix_place"], "prefixes": ["Aureate"]},
+                "vocabulary": ["sunthread"],
+            },
+            bible_overrides={"userVocabulary": ["lumenforge"]},
+        )
+        out = phase3b.run_phase3b_batch(
+            phase3a_report={"results": [self._phase3a_row("custom-world-place")]},
+            world=world,
+            base_places={"custom-world-place": place},
+            interpretation_cache=self.interp_cache,
+            narration_cache=self.narr_cache,
+            provider=phase3b.MockImagineNarrationProvider(),
+            config=self.config,
+            jobs=self.jobs,
+        )
+        interp = out["results"][0]["fictionalInterpretation"]
+        self.assertTrue(interp["fictionalPlaceName"].startswith("Aureate "))
+        self.assertIn("lumenforge", " ".join(interp["worldVocabulary"]).lower())
+
+    def test_discovery_order_changes_do_not_create_narrative_conflicts(self):
+        p1 = self._place("order-1", "First Keep", lon=-84.3, lat=32.88)
+        p2 = self._place("order-2", "Second Keep", lon=-84.28, lat=32.89)
+        report_a = {"results": [self._phase3a_row("order-1"), self._phase3a_row("order-2")]}
+        report_b = {"results": [self._phase3a_row("order-2"), self._phase3a_row("order-1")]}
+        world = self.world_store.get_or_create("order-world", archetype="custom")
+        a = phase3b.run_phase3b_batch(
+            phase3a_report=report_a,
+            world=world,
+            base_places={"order-1": p1, "order-2": p2},
+            interpretation_cache=self.interp_cache,
+            narration_cache=self.narr_cache,
+            provider=phase3b.MockImagineNarrationProvider(),
+            config=self.config,
+            jobs=self.jobs,
+        )
+        b = phase3b.run_phase3b_batch(
+            phase3a_report=report_b,
+            world=world,
+            base_places={"order-1": p1, "order-2": p2},
+            interpretation_cache=self.interp_cache,
+            narration_cache=self.narr_cache,
+            provider=phase3b.MockImagineNarrationProvider(),
+            config=self.config,
+            jobs=self.jobs,
+        )
+        by_a = {row["placeId"]: row["fictionalInterpretation"]["fictionalPlaceName"] for row in a["results"]}
+        by_b = {row["placeId"]: row["fictionalInterpretation"]["fictionalPlaceName"] for row in b["results"]}
+        self.assertEqual(by_a, by_b)
+
+    def test_existing_content_is_preserved_when_applying_phase3b(self):
+        lib = copy.deepcopy(LIB)
+        before_places = len(lib["places"])
+        before_explore = len([n for n in lib["narrations"] if n.get("experience") == "explore"])
+        place = self._place("preserve-place", "Preserve Point")
+        lib["places"].append(copy.deepcopy(place))
+        world = self.world_store.get_or_create("preserve-world", archetype="custom")
+        out = phase3b.run_phase3b_batch(
+            phase3a_report={"results": [self._phase3a_row("preserve-place")]},
+            world=world,
+            base_places={p["id"]: p for p in lib["places"]},
+            interpretation_cache=self.interp_cache,
+            narration_cache=self.narr_cache,
+            provider=phase3b.MockImagineNarrationProvider(),
+            config=self.config,
+            jobs=self.jobs,
+        )
+        lib["narrations"].append(out["results"][0]["narrationRecord"])
+        self.assertEqual(len([n for n in lib["narrations"] if n.get("experience") == "explore"]), before_explore)
+        self.assertEqual(len(lib["places"]), before_places + 1)
 
 
 if __name__ == "__main__":

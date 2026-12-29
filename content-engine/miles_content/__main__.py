@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import discovery, jobs as jobs_module, legacy, phase3a, publish as publish_module, schema
+from . import discovery, jobs as jobs_module, legacy, phase3a, phase3b, publish as publish_module, schema
 from .budget import Budget, MICRO
 from .config import load_config
 
@@ -204,6 +204,98 @@ def cmd_phase3a(args):
         print("report", args.out)
 
 
+def cmd_phase3b(args):
+    config = load_config()
+    lib = legacy.import_legacy(args.root)
+    phase3a_report = json.loads(Path(args.phase3a_report).read_text("utf-8"))
+    discovery_places = {}
+    if args.discovery_report:
+        discovery_report = json.loads(Path(args.discovery_report).read_text("utf-8"))
+        for place in discovery_report.get("proposedPlaces", []):
+            discovery_places[place["id"]] = place
+
+    state_dir = STATE
+    world_store = phase3b.WorldStore(state_dir / "worlds")
+    config_overrides = json.loads(Path(args.world_config).read_text("utf-8")) if args.world_config else None
+    bible_overrides = json.loads(Path(args.world_bible).read_text("utf-8")) if args.world_bible else None
+    world = world_store.get_or_create(
+        args.world_id,
+        archetype=args.world_archetype,
+        name=args.world_name,
+        version=args.world_version,
+        config_overrides=config_overrides,
+        bible_overrides=bible_overrides,
+    )
+
+    interpretation_cache = phase3b.FictionInterpretationCache(state_dir / "imagine-interp-cache")
+    narration_cache = phase3b.ImagineNarrationCache(state_dir / "imagine-narration-cache")
+    store = jobs_module.JobStore(state_dir / "jobs.json")
+    base_places = {p["id"]: p for p in lib["places"]}
+    base_places.update(discovery_places)
+    report = phase3b.run_phase3b_batch(
+        phase3a_report=phase3a_report,
+        world=world,
+        base_places=base_places,
+        interpretation_cache=interpretation_cache,
+        narration_cache=narration_cache,
+        provider=phase3b.MockImagineNarrationProvider(),
+        config=config,
+        jobs=store,
+        variant=args.variant,
+        perspective=args.perspective,
+    )
+    world_store.save(world)
+    if args.out:
+        publish_module.atomic_write(Path(args.out), (json.dumps(report, indent=2) + "\n").encode("utf-8"))
+        print("report", args.out)
+
+    if args.apply:
+        merged = copy.deepcopy(lib)
+        by_id = {p["id"]: p for p in merged["places"]}
+        for place in discovery_places.values():
+            if place["id"] not in by_id:
+                merged["places"].append(place)
+                by_id[place["id"]] = merged["places"][-1]
+        existing_narration_ids = {n["id"] for n in merged["narrations"]}
+        for row in report.get("results", []):
+            interpretation = row.get("fictionalInterpretation")
+            place = by_id.get(row.get("placeId"))
+            if place is not None and interpretation:
+                attrs = place.setdefault("attributes", {})
+                imagine_by_world = attrs.setdefault("imagineWorlds", {})
+                imagine_by_world[world["id"]] = {
+                    "worldVersion": world.get("version"),
+                    "fictionalPlaceName": interpretation.get("fictionalPlaceName"),
+                    "locationClassification": interpretation.get("locationClassification"),
+                    "regionalAffiliations": interpretation.get("regionalAffiliations", []),
+                    "storytellingAngles": interpretation.get("storytellingAngles", []),
+                }
+            narration = row.get("narrationRecord")
+            if narration and narration["id"] not in existing_narration_ids:
+                merged["narrations"].append(narration)
+                existing_narration_ids.add(narration["id"])
+        target = Path(args.apply_out or (STATE / "phase3b-library.json"))
+        publish_module.atomic_write(target, (json.dumps(merged, ensure_ascii=True, indent=1) + "\n").encode("utf-8"))
+        print(f"applied phase3b drafts -> {target}")
+
+    counts = report["counts"]
+    review = report["reviewReporting"]
+    print(
+        "phase3b world={world} v{version} processed={processed} accepted={accepted} rejected={rejected} "
+        "deferred_auto={deferred} manual_review={manual} drafts={drafts} cache_hits={cache}".format(
+            world=report["world"]["id"],
+            version=report["world"]["version"],
+            processed=len(report.get("results", [])),
+            accepted=review["accepted"],
+            rejected=review["rejected"],
+            deferred=review["deferred_for_automatic_reassessment"],
+            manual=review["requires_manual_review"],
+            drafts=counts["generatedNarrations"],
+            cache=counts["cacheHits"],
+        )
+    )
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="miles_content")
     parser.add_argument("--root", default=str(REPO), help="Miles repository root")
@@ -238,6 +330,23 @@ def main(argv=None):
     p.add_argument("--max-places", type=int, default=40, help="Maximum proposed places to process.")
     p.add_argument("--preferred-duration", choices=("short", "standard", "extended"))
     p.set_defaults(run=cmd_phase3a)
+    p = sub.add_parser("phase3b")
+    p.add_argument("--phase3a-report", required=True, help="Existing Phase 3A.1 report JSON.")
+    p.add_argument("--discovery-report", help="Optional discovery report for place coordinates/details.")
+    p.add_argument("--out", help="Where to write the Phase 3B worldbuilding report.")
+    p.add_argument("--world-id", default=phase3b.DEFAULT_WORLD_ID)
+    p.add_argument("--world-name", help="Optional display name when creating a new world.")
+    p.add_argument("--world-version", type=int, default=1)
+    p.add_argument("--world-archetype", default="custom",
+                   choices=("medieval_kingdoms", "enchanted_realms", "steam_and_sorcery", "ancient_realms", "custom"))
+    p.add_argument("--world-config", help="Optional JSON file merged into world config.")
+    p.add_argument("--world-bible", help="Optional JSON file merged into world bible.")
+    p.add_argument("--variant", default="standard", choices=phase3b.NARRATION_VARIANTS)
+    p.add_argument("--perspective", default="traveler", choices=phase3b.PERSPECTIVES)
+    p.add_argument("--apply", action="store_true",
+                   help="Merge Imagine drafts into a local state library file (never publishes).")
+    p.add_argument("--apply-out", help="Output file path for --apply; default content-engine/state/phase3b-library.json.")
+    p.set_defaults(run=cmd_phase3b)
     args = parser.parse_args(argv)
     return args.run(args) or 0
 
