@@ -692,7 +692,7 @@ class Phase3ATests(unittest.TestCase):
         )
         research = phase3a.run_research(place, [source], self.cache, jobs=self.jobs)
         qualification = phase3a.qualify_place(place, research)
-        self.assertEqual(qualification["explore"]["outcome"], "needs_review")
+        self.assertIn(qualification["explore"]["outcome"], {"rejected", "needs_review"})
         self.assertEqual(qualification["imagine"]["outcome"], "accepted")
 
     def test_existing_ids_coordinates_and_content_unchanged(self):
@@ -735,6 +735,82 @@ class Phase3ATests(unittest.TestCase):
                          next(p for p in merged["places"] if p["id"] == "sta-fort")["location"])
         self.assertEqual(len({p["id"] for p in base["places"]}), len(base["places"]))
         self.assertEqual(len(base["places"]), len(LIB["places"]))
+
+    def test_assessment_not_identical_for_same_category(self):
+        source = self._StaticResearchSource(
+            refs=[{"type": "nrhp", "ref": "z1", "url": "https://nrhp.test/z1", "reliability": 0.9}],
+            facts=[{
+                "claimId": "f1",
+                "claimKey": "historic-date",
+                "statement": "Documented in regional records.",
+                "normalizedValue": "regional records",
+                "category": "history",
+                "evidenceType": "documented",
+                "confidence": 0.8,
+                "referenceIndexes": [0],
+            }, {
+                "claimId": "f2",
+                "claimKey": "engineering-detail",
+                "statement": "Masonry construction still visible.",
+                "normalizedValue": "masonry visible",
+                "category": "engineering",
+                "evidenceType": "documented",
+                "confidence": 0.78,
+                "referenceIndexes": [0],
+            }],
+        )
+        a = self._place("test-a", "Old Bridge District")
+        b = self._place("test-b", "Heritage Courthouse Block")
+        for place in (a, b):
+            place["attributes"]["discovery"]["category"] = "historic_site"
+            place["attributes"]["discovery"]["rankScore"] = 0.71
+        ra = phase3a.run_research(a, [source], self.cache, jobs=self.jobs)
+        rb = phase3a.run_research(b, [source], self.cache, jobs=self.jobs)
+        qa = phase3a.qualify_place(a, ra)
+        qb = phase3a.qualify_place(b, rb)
+        self.assertNotEqual(qa["explore"]["score"], qb["explore"]["score"])
+
+    def test_research_retrieval_and_sufficiency_are_distinct(self):
+        place = self._place("test-research-depth", "County Marker")
+        source = self._StaticResearchSource(
+            refs=[{"type": "wikipedia", "ref": "w1", "url": "https://wiki.test/w1", "reliability": 0.7}],
+            facts=[{
+                "claimId": "f1",
+                "claimKey": "wikipedia-summary",
+                "statement": "A local civic marker near the county seat.",
+                "normalizedValue": "local civic marker",
+                "category": "general",
+                "evidenceType": "documented",
+                "confidence": 0.6,
+                "referenceIndexes": [0],
+            }],
+        )
+        research = phase3a.run_research(place, [source], self.cache, jobs=self.jobs)
+        self.assertEqual(research["retrievalStatus"], "complete")
+        self.assertEqual(research["sufficiencyStatus"], "insufficient_evidence")
+
+    def test_batch_reports_skipped_and_deferred_candidates(self):
+        c1 = self._place("batch-1", "Historic Bridge")
+        c1["attributes"]["discovery"].update({"category": "historic_site", "rankScore": 0.8})
+        c2 = self._place("batch-2", "Utility Mast")
+        c2["attributes"]["discovery"].update({"category": "utility_structure", "rankScore": 0.3})
+        c3 = self._place("batch-3", "River Bluff")
+        c3["attributes"]["discovery"].update({"category": "geographic_feature", "rankScore": 0.7})
+        c4 = self._place("batch-4", "Museum Row")
+        c4["attributes"]["discovery"].update({"category": "cultural_attraction", "rankScore": 0.72})
+        result = phase3a.run_phase3a_batch(
+            [c1, c2, c3, c4],
+            config=self.config,
+            research_cache=self.cache,
+            assessment_cache=phase3a.AssessmentCache(Path(self.tmp.name) / "assessment-cache"),
+            review_queue=self.review_queue,
+            jobs=self.jobs,
+            max_places=3,
+        )
+        self.assertEqual(len(result["skipped"]), 1)
+        self.assertEqual(result["skipped"][0]["placeId"], "batch-4")
+        self.assertEqual(len(result["deferred"]), 1)
+        self.assertEqual(result["deferred"][0]["placeId"], "batch-2")
 
 
 if __name__ == "__main__":

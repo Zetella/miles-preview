@@ -1,8 +1,6 @@
-"""Phase 3A: qualification, factual research, and narration draft generation.
+"""Phase 3A.1: qualification, factual research, and narration draft generation.
 
-This module keeps paid calls disabled by default and is designed to work with
-mock providers in tests. It can run as dry-run analysis or emit draft records
-that still require validation/review before publication.
+The workflow stays draft-only and keeps paid provider calls disabled by default.
 """
 
 from __future__ import annotations
@@ -30,14 +28,11 @@ RELIABLE_SOURCE_TYPES = {
     "wikidata", "openstreetmap", "nrhp", "gnis", "nps",
     "state_encyclopedia", "historical_society", "curated",
 }
+SENSITIVE_TERMS = ("massacre", "lynching", "execution", "burial ground", "cemetery", "religion", "sacred")
 
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-def _slugify(value: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
 
 
 def _word_count(text: str) -> int:
@@ -48,12 +43,20 @@ def _cap(value: float) -> float:
     return max(0.0, min(1.0, value))
 
 
+def _normalize_claim_value(value: str) -> str:
+    return " ".join(re.sub(r"[^a-z0-9 ]+", " ", (value or "").lower()).split())
+
+
+def _slugify(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
+
+
 def _source_reliability(source_type: str) -> float:
     if source_type in {"nrhp", "nps", "gnis", "state_encyclopedia", "historical_society"}:
         return 0.9
     if source_type in {"wikidata", "openstreetmap", "curated"}:
         return 0.85
-    if source_type in {"wikipedia"}:
+    if source_type == "wikipedia":
         return 0.7
     return 0.55
 
@@ -77,13 +80,59 @@ def _fact_category_from_text(text: str) -> str:
     return "general"
 
 
-def _normalize_claim_value(value: str) -> str:
-    return " ".join(re.sub(r"[^a-z0-9 ]+", " ", (value or "").lower()).split())
-
-
 def _supports_travel_context(place: dict) -> bool:
     discovery = (((place.get("attributes") or {}).get("discovery")) or {})
     return bool(place.get("location")) and discovery.get("targetMode") in {"highway_corridor", "walking_tour", "area"}
+
+
+def _interesting_name_tokens(name: str) -> dict:
+    lower = name.lower()
+    return {
+        "history": any(token in lower for token in ("fort", "battle", "historic", "museum", "courthouse", "district")),
+        "engineering": any(token in lower for token in ("bridge", "dam", "mill", "tower", "rail")),
+        "geography": any(token in lower for token in ("bluff", "falls", "spring", "river", "mountain", "forest", "creek")),
+        "unusual": any(token in lower for token in ("mystery", "legend", "odd", "strange")),
+    }
+
+
+def _seed_value(value: str) -> float:
+    digest = hashlib.sha256(value.encode("utf-8")).hexdigest()
+    return int(digest[:6], 16) / float(0xFFFFFF)
+
+
+def _research_depth(research: dict) -> dict:
+    documented = [fact for fact in research.get("facts", []) if fact.get("evidenceType") == "documented"]
+    folklore = [fact for fact in research.get("facts", []) if fact.get("evidenceType") == "folklore"]
+    unique_doc_categories = sorted({fact.get("category") for fact in documented if fact.get("category")})
+    reliable_doc = 0
+    for fact in documented:
+        for ref_index in fact.get("referenceIndexes", []):
+            refs = research.get("references", [])
+            if 0 <= ref_index < len(refs):
+                if refs[ref_index].get("type") in RELIABLE_SOURCE_TYPES:
+                    reliable_doc += 1
+                    break
+    if reliable_doc >= 4 and len(unique_doc_categories) >= 2:
+        depth = "robust"
+    elif reliable_doc >= 2:
+        depth = "developing"
+    else:
+        depth = "thin"
+    limitations = []
+    if not documented:
+        limitations.append("no_documented_facts")
+    if reliable_doc < 2:
+        limitations.append("few_reliable_documented_facts")
+    if research.get("conflicts"):
+        limitations.append("conflicting_documented_claims")
+    return {
+        "depth": depth,
+        "documentedFacts": len(documented),
+        "folkloreFacts": len(folklore),
+        "reliableDocumentedFacts": reliable_doc,
+        "documentedCategories": unique_doc_categories,
+        "limitations": limitations,
+    }
 
 
 class ResearchSource(Protocol):
@@ -99,6 +148,14 @@ class NarrationProvider(Protocol):
 
     def generate(self, request: dict) -> dict:
         """Return {"text": ..., "claims": [...], "angle": ...}."""
+
+
+class StoryAssessmentProvider(Protocol):
+    provider_id: str
+    paid: bool
+
+    def assess_batch(self, requests: Sequence[dict]) -> list[dict]:
+        """Return a structured assessment per request (same order)."""
 
 
 class PlaceMetadataResearchSource:
@@ -181,7 +238,7 @@ class WikidataResearchSource:
             })
             try:
                 url = f"https://www.wikidata.org/wiki/Special:EntityData/{urllib.parse.quote(qid)}.json"
-                request = urllib.request.Request(url, headers={"User-Agent": "MilesContentEngine/3.0"})
+                request = urllib.request.Request(url, headers={"User-Agent": "MilesContentEngine/3.1"})
                 with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
                     payload = json.loads(response.read().decode("utf-8"))
                 entity = (payload.get("entities") or {}).get(qid, {})
@@ -243,16 +300,17 @@ class WikipediaSummaryResearchSource:
             })
             try:
                 summary_url = "https://en.wikipedia.org/api/rest_v1/page/summary/" + urllib.parse.quote(title.replace(" ", "_"))
-                request = urllib.request.Request(summary_url, headers={"User-Agent": "MilesContentEngine/3.0"})
+                request = urllib.request.Request(summary_url, headers={"User-Agent": "MilesContentEngine/3.1"})
                 with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
                     payload = json.loads(response.read().decode("utf-8"))
                 extract = (payload.get("extract") or "").strip()
                 if extract:
+                    sentence = extract.split(". ")[0].strip()
                     facts.append({
                         "claimId": f"{place['id']}:wikipedia:summary",
                         "claimKey": "wikipedia-summary",
-                        "statement": extract.split(". ")[0].strip(),
-                        "normalizedValue": _normalize_claim_value(extract.split(". ")[0].strip()),
+                        "statement": sentence,
+                        "normalizedValue": _normalize_claim_value(sentence),
                         "category": _fact_category_from_text(extract),
                         "evidenceType": "documented",
                         "confidence": 0.68,
@@ -261,6 +319,110 @@ class WikipediaSummaryResearchSource:
             except Exception as error:  # noqa: BLE001
                 errors.append(f"{title}: {error}")
         return {"references": refs, "facts": facts, "errors": errors}
+
+
+class MockStoryAssessmentProvider:
+    provider_id = "mock-story-assessment"
+    paid = False
+
+    def assess_batch(self, requests: Sequence[dict]) -> list[dict]:
+        results = []
+        for req in requests:
+            place = req["place"]
+            research = req["research"]
+            depth = req["researchDepth"]
+            discovery = ((place.get("attributes") or {}).get("discovery") or {})
+            name_tokens = _interesting_name_tokens(place.get("name", ""))
+            seed = _seed_value(place.get("id", place.get("name", "")))
+
+            story_signals = 0.18 + (0.28 if name_tokens["history"] else 0.0) + (0.18 if name_tokens["engineering"] else 0.0)
+            story_signals += 0.2 * (1 if "history" in depth["documentedCategories"] else 0.0)
+            story_signals += 0.18 * (1 if "engineering" in depth["documentedCategories"] else 0.0)
+            story_signals += 0.14 * (1 if "architecture" in depth["documentedCategories"] else 0.0)
+            story_signals += 0.1 * (1 if _supports_travel_context(place) else 0.0)
+            story_signals += (seed - 0.5) * 0.08
+
+            strictness_penalty = 0.0
+            if research.get("sufficiencyStatus") == "insufficient_evidence":
+                strictness_penalty += 0.3
+            if research.get("sufficiencyStatus") == "conflicting_evidence":
+                strictness_penalty += 0.45
+            explore_score = _cap(story_signals - strictness_penalty)
+
+            creative_base = 0.22
+            if name_tokens["geography"]:
+                creative_base += 0.24
+            if name_tokens["history"]:
+                creative_base += 0.14
+            if name_tokens["engineering"]:
+                creative_base += 0.12
+            if name_tokens["unusual"]:
+                creative_base += 0.14
+            if discovery.get("category") in {"natural_attraction", "geographic_feature", "distinctive_architecture", "engineering_achievement"}:
+                creative_base += 0.18
+            if _supports_travel_context(place):
+                creative_base += 0.1
+            if discovery.get("candidateKind") == "regional_narration":
+                creative_base += 0.05
+            imagine_score = _cap(creative_base + (seed - 0.5) * 0.06)
+
+            if research.get("sufficiencyStatus") == "conflicting_evidence":
+                explore_outcome = "needs_review"
+                explore_reason = "Documented evidence conflicts; factual narration needs review."
+            elif explore_score >= 0.62 and depth["reliableDocumentedFacts"] >= 2:
+                explore_outcome = "accepted"
+                explore_reason = "Evidence supports an engaging factual story for Explore."
+            elif explore_score < 0.38:
+                explore_outcome = "rejected"
+                explore_reason = "Factual storytelling value is too weak for Explore."
+            elif research.get("sufficiencyStatus") == "insufficient_evidence":
+                explore_outcome = "rejected"
+                explore_reason = "Promising signals exist, but documented evidence remains insufficient for factual Explore narration."
+            else:
+                explore_outcome = "needs_review"
+                explore_reason = "Assessment confidence is moderate; requires targeted human review."
+
+            if imagine_score >= 0.52:
+                imagine_outcome = "accepted"
+                imagine_reason = "Geography and setting support creative worldbuilding potential."
+            elif imagine_score < 0.28:
+                imagine_outcome = "rejected"
+                imagine_reason = "Limited geographic or thematic material for Imagine."
+            else:
+                imagine_outcome = "needs_review"
+                imagine_reason = "Imagine potential is unclear and benefits from curation."
+
+            angles = []
+            if name_tokens["history"] or "history" in depth["documentedCategories"]:
+                angles.append("historical turning point")
+            if name_tokens["engineering"] or "engineering" in depth["documentedCategories"]:
+                angles.append("engineering challenge")
+            if name_tokens["geography"] or discovery.get("category") in {"natural_attraction", "geographic_feature"}:
+                angles.append("landscape character")
+            if name_tokens["unusual"] or depth["folkloreFacts"] > 0:
+                angles.append("mystery and folklore")
+            if not angles:
+                angles.append("local waypoint context")
+
+            results.append({
+                "placeId": place["id"],
+                "method": "ai_assisted_structured_mock",
+                "explore": {
+                    "score": round(explore_score, 3),
+                    "confidence": round(_cap(0.55 + depth["reliableDocumentedFacts"] * 0.08 - len(research.get("conflicts", [])) * 0.18), 3),
+                    "outcome": explore_outcome,
+                    "reason": explore_reason,
+                },
+                "imagine": {
+                    "score": round(imagine_score, 3),
+                    "confidence": round(_cap(0.6 + (0.12 if _supports_travel_context(place) else 0.0)), 3),
+                    "outcome": imagine_outcome,
+                    "reason": imagine_reason,
+                },
+                "angles": angles,
+                "uncertainties": list(depth["limitations"]),
+            })
+        return results
 
 
 class MockNarrationProvider:
@@ -272,7 +434,7 @@ class MockNarrationProvider:
         duration = request["duration"]
         facts = request.get("selectedFacts", [])
         target_words = DURATION_PROFILES[duration]["words"]
-        opener = f"As you pass {place['name']}, here's a story worth your attention."
+        opener = f"As you pass {place['name']}, here is one story to watch for."
         body_bits = []
         claims = []
         for fact in facts[:3]:
@@ -285,8 +447,8 @@ class MockNarrationProvider:
                 "evidenceType": fact["evidenceType"],
             })
         if not body_bits:
-            body_bits.append("Local records point to meaningful context here, but evidence is still being reviewed.")
-        closer = "It’s the kind of place that can turn an ordinary stretch of road into a memorable waypoint."
+            body_bits.append("Evidence is still developing, so this draft stays conservative.")
+        closer = "It is the kind of stop that can make a regular drive feel more connected to place."
         text = f"{opener} {' '.join(body_bits)} {closer}"
         words = _word_count(text)
         if words > target_words[1]:
@@ -295,7 +457,7 @@ class MockNarrationProvider:
             if text[-1] not in ".!?":
                 text += "."
         elif words < target_words[0]:
-            text += " Keep an eye out for the details that make this spot distinct."
+            text += " Keep an eye out for nearby clues that match this story."
         return {"text": text, "claims": claims, "angle": "factual-story"}
 
 
@@ -318,7 +480,7 @@ class ReviewQueue:
         self.path.write_text(json.dumps(queue, indent=2) + "\n", encoding="utf-8")
 
 
-class ResearchCache:
+class JsonCache:
     def __init__(self, directory: Path):
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
@@ -336,64 +498,36 @@ class ResearchCache:
         self._path(cache_key).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
-def research_cache_key(place: dict, source_names: Sequence[str]) -> str:
+class ResearchCache(JsonCache):
+    pass
+
+
+class AssessmentCache(JsonCache):
+    pass
+
+
+def research_cache_key(place: dict, source_names: Sequence[str], *, depth: str = "base") -> str:
     source_refs = [(s.get("type"), s.get("ref"), s.get("url")) for s in place.get("sources", [])]
     blob = json.dumps({
         "id": place.get("id"),
         "name": place.get("name"),
+        "depth": depth,
         "sources": sorted(source_names),
         "refs": source_refs,
     }, sort_keys=True)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:20]
 
 
-def run_research(place: dict, sources: Sequence[ResearchSource], cache: ResearchCache, *,
-                 jobs: Optional[JobStore] = None) -> dict:
-    cache_key = research_cache_key(place, [s.source_name for s in sources])
-    if jobs is not None:
-        jobs.submit(
-            f"research:{place['id']}:{cache_key}",
-            "research",
-            {"placeId": place["id"], "cacheKey": cache_key},
-            estimate_micro=0,
-            satisfied=cache.load(cache_key) is not None,
-        )
-    cached = cache.load(cache_key)
-    if cached is not None:
-        cached["cacheHit"] = True
-        return cached
-    references, facts, errors = [], [], []
-    for source in sources:
-        packet = source.collect(place)
-        base_index = len(references)
-        references.extend(packet.get("references", []))
-        for fact in packet.get("facts", []):
-            indexes = [base_index + i for i in fact.get("referenceIndexes", [])]
-            facts.append({**fact, "referenceIndexes": indexes})
-        errors.extend(packet.get("errors", []))
-    conflicts = detect_conflicting_facts(facts)
-    reliable_ref_count = sum(1 for ref in references if ref.get("type") in RELIABLE_SOURCE_TYPES)
-    documented_count = sum(1 for fact in facts if fact.get("evidenceType") == "documented")
-    status = "ok"
-    if conflicts:
-        status = "conflicting_evidence"
-    elif documented_count < 2 or reliable_ref_count < 1:
-        status = "insufficient_evidence"
-    payload = {
-        "placeId": place["id"],
-        "cachedAt": _utc_now(),
-        "cacheHit": False,
-        "cacheKey": cache_key,
-        "status": status,
-        "references": references,
-        "facts": facts,
-        "conflicts": conflicts,
-        "errors": errors,
-        "documentedFacts": documented_count,
-        "folkloreFacts": sum(1 for fact in facts if fact.get("evidenceType") == "folklore"),
-    }
-    cache.save(cache_key, payload)
-    return payload
+def assessment_cache_key(request: dict, provider_id: str) -> str:
+    blob = json.dumps({
+        "provider": provider_id,
+        "placeId": request["place"]["id"],
+        "researchStatus": request["research"].get("sufficiencyStatus"),
+        "researchDepth": request["researchDepth"]["depth"],
+        "name": request["place"].get("name"),
+        "category": ((request["place"].get("attributes") or {}).get("discovery") or {}).get("category"),
+    }, sort_keys=True)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:20]
 
 
 def detect_conflicting_facts(facts: Sequence[dict]) -> list[dict]:
@@ -416,80 +550,223 @@ def detect_conflicting_facts(facts: Sequence[dict]) -> list[dict]:
     return conflicts
 
 
-def qualify_place(place: dict, research: dict) -> dict:
-    facts = research.get("facts", [])
-    documented = [fact for fact in facts if fact.get("evidenceType") == "documented"]
-    folklore = [fact for fact in facts if fact.get("evidenceType") == "folklore"]
-    category_scores = {
-        "history": 0.0, "events_people": 0.0, "architecture": 0.0,
-        "science_geography": 0.0, "culture": 0.0, "engineering": 0.0,
-        "unusual": 0.0, "traveler_relevance": 0.0,
+def _merge_research_packets(base: dict, extra: dict) -> dict:
+    merged = dict(base)
+    references = list(base.get("references", []))
+    facts = list(base.get("facts", []))
+    errors = list(base.get("errors", []))
+    existing_refs = {(r.get("type"), r.get("ref"), r.get("url")) for r in references}
+    for ref in extra.get("references", []):
+        key = (ref.get("type"), ref.get("ref"), ref.get("url"))
+        if key not in existing_refs:
+            existing_refs.add(key)
+            references.append(ref)
+    existing_fact_ids = {f.get("claimId") for f in facts}
+    for fact in extra.get("facts", []):
+        if fact.get("claimId") in existing_fact_ids:
+            continue
+        facts.append(fact)
+        existing_fact_ids.add(fact.get("claimId"))
+    errors.extend(extra.get("errors", []))
+    merged["references"] = references
+    merged["facts"] = facts
+    merged["errors"] = errors
+    return merged
+
+
+def run_research(place: dict, sources: Sequence[ResearchSource], cache: ResearchCache, *,
+                 jobs: Optional[JobStore] = None, depth: str = "base") -> dict:
+    cache_key = research_cache_key(place, [s.source_name for s in sources], depth=depth)
+    if jobs is not None:
+        jobs.submit(
+            f"research:{place['id']}:{depth}:{cache_key}",
+            "research",
+            {"placeId": place["id"], "cacheKey": cache_key, "depth": depth},
+            estimate_micro=0,
+            satisfied=cache.load(cache_key) is not None,
+        )
+    cached = cache.load(cache_key)
+    if cached is not None:
+        cached["cacheHit"] = True
+        return cached
+    references, facts, errors = [], [], []
+    retrieval = []
+    for source in sources:
+        try:
+            packet = source.collect(place)
+            retrieval.append({"source": source.source_name, "status": "ok", "facts": len(packet.get("facts", []))})
+        except Exception as error:  # noqa: BLE001
+            packet = {"references": [], "facts": [], "errors": [str(error)]}
+            retrieval.append({"source": source.source_name, "status": "failed", "error": str(error), "facts": 0})
+        base_index = len(references)
+        references.extend(packet.get("references", []))
+        for fact in packet.get("facts", []):
+            indexes = [base_index + i for i in fact.get("referenceIndexes", [])]
+            facts.append({**fact, "referenceIndexes": indexes})
+        errors.extend(packet.get("errors", []))
+    conflicts = detect_conflicting_facts(facts)
+    successful_sources = sum(1 for row in retrieval if row["status"] == "ok")
+    failed_sources = sum(1 for row in retrieval if row["status"] == "failed")
+    retrieval_status = "complete" if failed_sources == 0 else ("partial" if successful_sources else "failed")
+    depth_stats = _research_depth({"references": references, "facts": facts, "conflicts": conflicts})
+    sufficiency_status = "ok"
+    if conflicts:
+        sufficiency_status = "conflicting_evidence"
+    elif depth_stats["reliableDocumentedFacts"] < 2:
+        sufficiency_status = "insufficient_evidence"
+    payload = {
+        "placeId": place["id"],
+        "cachedAt": _utc_now(),
+        "cacheHit": False,
+        "cacheKey": cache_key,
+        "depthMode": depth,
+        "retrievalStatus": retrieval_status,
+        "sourceRetrieval": retrieval,
+        "sufficiencyStatus": sufficiency_status,
+        "references": references,
+        "facts": facts,
+        "conflicts": conflicts,
+        "errors": errors,
+        "documentedFacts": depth_stats["documentedFacts"],
+        "folkloreFacts": depth_stats["folkloreFacts"],
+        "researchDepth": depth_stats,
     }
-    for fact in documented:
-        cat = fact.get("category")
-        if cat == "history":
-            category_scores["history"] += 0.3
-            category_scores["events_people"] += 0.18
-        elif cat == "architecture":
-            category_scores["architecture"] += 0.24
-        elif cat in {"science", "geography"}:
-            category_scores["science_geography"] += 0.22
-        elif cat == "culture":
-            category_scores["culture"] += 0.22
-        elif cat == "engineering":
-            category_scores["engineering"] += 0.24
-        elif cat == "general":
-            category_scores["traveler_relevance"] += 0.08
-    name = (place.get("name") or "").lower()
-    if any(token in name for token in ("fort", "battle", "historic", "museum", "courthouse")):
-        category_scores["history"] += 0.16
-    if any(token in name for token in ("bridge", "dam", "mill", "tower")):
-        category_scores["engineering"] += 0.14
-    if any(token in name for token in ("bluff", "falls", "spring", "river", "mountain")):
-        category_scores["science_geography"] += 0.14
-    if any(token in name for token in ("strange", "mystery", "legend", "odd")):
-        category_scores["unusual"] += 0.2
-    if _supports_travel_context(place):
-        category_scores["traveler_relevance"] += 0.14
-    if folklore:
-        category_scores["unusual"] += 0.08
+    cache.save(cache_key, payload)
+    return payload
 
-    explore_score = _cap(sum(category_scores.values()) / 1.5)
-    imagine_score = _cap(0.25 + 0.55 * category_scores["unusual"] +
-                         0.25 * category_scores["science_geography"] +
-                         0.2 * (1 if folklore else 0))
-    if research.get("status") == "conflicting_evidence":
-        explore_outcome = "needs_review"
-        explore_reason = "Conflicting documented evidence needs human review before factual narration."
-    elif not documented and folklore:
-        explore_outcome = "needs_review"
-        explore_reason = "Only folklore evidence is available; factual Explore narration requires review."
-    elif research.get("status") == "insufficient_evidence" and explore_score >= 0.45:
-        explore_outcome = "needs_review"
-        explore_reason = "Potential story value detected, but documented evidence is currently insufficient."
-    elif explore_score >= 0.62 and len(documented) >= 2:
-        explore_outcome = "accepted"
-        explore_reason = "Documented evidence supports strong storytelling potential for Explore."
-    elif explore_score < 0.42:
-        explore_outcome = "rejected"
-        explore_reason = "Insufficient factual storytelling value for Explore at this time."
-    else:
-        explore_outcome = "needs_review"
-        explore_reason = "Borderline signals require editorial review."
 
-    if imagine_score >= 0.55:
-        imagine_outcome = "accepted"
-        imagine_reason = "Distinctive or unusual signals support creative Imagine storytelling."
-    elif imagine_score < 0.3:
-        imagine_outcome = "rejected"
-        imagine_reason = "Insufficient imaginative hooks."
-    else:
-        imagine_outcome = "needs_review"
-        imagine_reason = "Some imaginative potential exists but needs manual curation."
+def _is_promising_for_deeper_research(place: dict, research: dict) -> bool:
+    discovery = ((place.get("attributes") or {}).get("discovery") or {})
+    category = discovery.get("category")
+    name_tokens = _interesting_name_tokens(place.get("name", ""))
+    return (
+        category in {"historic_site", "distinctive_architecture", "engineering_achievement", "natural_attraction", "geographic_feature"}
+        or bool(name_tokens["history"] or name_tokens["engineering"] or name_tokens["geography"])
+        or float(discovery.get("rankScore") or 0) >= 0.7
+        or research.get("researchDepth", {}).get("depth") == "developing"
+    )
+
+
+def maybe_deepen_research(place: dict, research: dict, cache: ResearchCache, *,
+                          jobs: Optional[JobStore] = None,
+                          deep_sources: Optional[Sequence[ResearchSource]] = None) -> tuple[dict, str]:
+    if research.get("sufficiencyStatus") != "insufficient_evidence":
+        return research, "not_needed"
+    if not _is_promising_for_deeper_research(place, research):
+        return research, "not_promising"
+    deep_sources = list(deep_sources or [PlaceMetadataResearchSource(), WikidataResearchSource(), WikipediaSummaryResearchSource()])
+    deep = run_research(place, deep_sources, cache, jobs=jobs, depth="deep")
+    merged = _merge_research_packets(research, deep)
+    merged_conflicts = detect_conflicting_facts(merged["facts"])
+    merged["conflicts"] = merged_conflicts
+    merged_depth = _research_depth({"references": merged["references"], "facts": merged["facts"], "conflicts": merged_conflicts})
+    merged["researchDepth"] = merged_depth
+    merged["documentedFacts"] = merged_depth["documentedFacts"]
+    merged["folkloreFacts"] = merged_depth["folkloreFacts"]
+    merged["retrievalStatus"] = deep.get("retrievalStatus", research.get("retrievalStatus"))
+    merged["sourceRetrieval"] = list(research.get("sourceRetrieval", [])) + list(deep.get("sourceRetrieval", []))
+    merged["sufficiencyStatus"] = "conflicting_evidence" if merged_conflicts else (
+        "insufficient_evidence" if merged_depth["reliableDocumentedFacts"] < 2 else "ok"
+    )
+    merged["deepeningAttempted"] = True
+    merged["deepeningResult"] = "improved" if merged["sufficiencyStatus"] != "insufficient_evidence" else "still_insufficient"
+    return merged, merged["deepeningResult"]
+
+
+def _imagine_geo_suitability(place: dict) -> float:
+    discovery = ((place.get("attributes") or {}).get("discovery") or {})
+    category = discovery.get("category")
+    value = 0.25
+    if category in {"natural_attraction", "geographic_feature"}:
+        value += 0.32
+    elif category in {"distinctive_architecture", "historic_site", "engineering_achievement"}:
+        value += 0.22
+    elif category in {"roadside_stop", "civic_landmark", "landmark"}:
+        value += 0.12
+    if discovery.get("targetMode") in {"walking_tour", "highway_corridor"}:
+        value += 0.1
+    if discovery.get("candidateKind") == "regional_narration":
+        value += 0.05
+    name_tokens = _interesting_name_tokens(place.get("name", ""))
+    if name_tokens["geography"]:
+        value += 0.18
+    if name_tokens["unusual"]:
+        value += 0.14
+    return _cap(value)
+
+
+def evaluate_storytelling_batch(places: Sequence[dict], research_by_place: dict[str, dict], *,
+                                provider: StoryAssessmentProvider,
+                                cache: AssessmentCache,
+                                config: dict,
+                                jobs: Optional[JobStore] = None) -> dict[str, dict]:
+    if provider.paid and not config["safety"]["allowPaidCalls"]:
+        raise PermissionError("Paid assessment providers are disabled by safety.allowPaidCalls=false")
+    batch_requests = []
+    for place in places:
+        research = research_by_place[place["id"]]
+        req = {
+            "place": place,
+            "research": research,
+            "researchDepth": research.get("researchDepth") or _research_depth(research),
+            "geographicSuitabilityImagine": _imagine_geo_suitability(place),
+        }
+        batch_requests.append(req)
+    output = {}
+    to_assess = []
+    to_assess_keys = []
+    for req in batch_requests:
+        key = assessment_cache_key(req, provider.provider_id)
+        cached = cache.load(key)
+        if jobs is not None:
+            jobs.submit(
+                f"assessment:{provider.provider_id}:{req['place']['id']}:{key}",
+                "story_assessment",
+                {"placeId": req["place"]["id"], "provider": provider.provider_id, "cacheKey": key},
+                estimate_micro=0,
+                satisfied=cached is not None,
+            )
+        if cached is None:
+            to_assess.append(req)
+            to_assess_keys.append(key)
+        else:
+            cached["cacheHit"] = True
+            output[req["place"]["id"]] = cached
+    if to_assess:
+        assessed = provider.assess_batch(to_assess)
+        for key, row in zip(to_assess_keys, assessed):
+            row["cacheHit"] = False
+            row["assessedAt"] = _utc_now()
+            cache.save(key, row)
+            output[row["placeId"]] = row
+    return output
+
+
+def qualify_place(place: dict, research: dict) -> dict:
+    """Compatibility wrapper used by tests and focused call-sites."""
+    provider = MockStoryAssessmentProvider()
+    assessment = provider.assess_batch([{
+        "place": place,
+        "research": research,
+        "researchDepth": research.get("researchDepth") or _research_depth(research),
+        "geographicSuitabilityImagine": _imagine_geo_suitability(place),
+    }])[0]
     return {
-        "explore": {"outcome": explore_outcome, "score": round(explore_score, 3), "reason": explore_reason},
-        "imagine": {"outcome": imagine_outcome, "score": round(imagine_score, 3), "reason": imagine_reason},
-        "signals": {k: round(v, 3) for k, v in category_scores.items()},
+        "explore": {
+            "outcome": assessment["explore"]["outcome"],
+            "score": assessment["explore"]["score"],
+            "reason": assessment["explore"]["reason"],
+            "confidence": assessment["explore"]["confidence"],
+        },
+        "imagine": {
+            "outcome": assessment["imagine"]["outcome"],
+            "score": assessment["imagine"]["score"],
+            "reason": assessment["imagine"]["reason"],
+            "confidence": assessment["imagine"]["confidence"],
+        },
+        "angles": assessment["angles"],
+        "assessmentMethod": assessment["method"],
+        "uncertainties": assessment["uncertainties"],
     }
 
 
@@ -521,7 +798,7 @@ def validate_narration(draft: dict, research: dict) -> dict:
             unsupported.append(claim)
     if research.get("conflicts"):
         checks.append("conflicting-evidence")
-    if research.get("status") == "insufficient_evidence":
+    if research.get("sufficiencyStatus") == "insufficient_evidence":
         checks.append("insufficient-evidence")
     if unsupported:
         checks.append("unsupported-claims")
@@ -529,16 +806,28 @@ def validate_narration(draft: dict, research: dict) -> dict:
     if has_folklore_claim and "legend" not in draft.get("text", "").lower() and "folklore" not in draft.get("text", "").lower():
         checks.append("folklore-not-labeled")
     status = "auto_passed" if not checks else "flagged"
-    return {
-        "status": status,
-        "checks": checks or ["facts-supported"],
-        "unsupportedClaims": unsupported,
-    }
+    return {"status": status, "checks": checks or ["facts-supported"], "unsupportedClaims": unsupported}
 
 
 def _narration_id(place_id: str, duration: str, ordinal: int = 0) -> str:
     base = f"{place_id}:phase3a:{duration}"
     return base if ordinal == 0 else f"{base}~{ordinal}"
+
+
+def _needs_review(qualification: dict, research: dict, place: dict) -> tuple[bool, list[str]]:
+    reasons = []
+    if research.get("sufficiencyStatus") == "conflicting_evidence":
+        reasons.append("conflicting_evidence")
+    if research.get("retrievalStatus") == "failed":
+        reasons.append("source_retrieval_failed")
+    if qualification["explore"]["outcome"] == "needs_review" and qualification["explore"].get("confidence", 0) < 0.62:
+        reasons.append("low_confidence_explore_assessment")
+    text = (place.get("name") or "").lower()
+    if any(token in text for token in SENSITIVE_TERMS):
+        reasons.append("sensitive_subject_matter")
+    if qualification["imagine"]["outcome"] == "needs_review" and qualification["imagine"].get("confidence", 0) < 0.55:
+        reasons.append("low_confidence_imagine_assessment")
+    return bool(reasons), reasons
 
 
 @dataclass
@@ -548,21 +837,44 @@ class Phase3AResult:
     research_status: str
     narrations: list[dict]
     queued_for_review: bool
+    review_reasons: list[str]
+    storytelling_angles: list[str]
+    research_depth: dict
+    assessment_method: str
 
 
 def run_phase3a_for_place(place: dict, *, config: dict, cache: ResearchCache, review_queue: ReviewQueue,
                           jobs: Optional[JobStore] = None, provider: Optional[NarrationProvider] = None,
                           sources: Optional[Sequence[ResearchSource]] = None, popularity_score: float = 0.0,
-                          repeat_journey: bool = False, preferred_duration: Optional[str] = None) -> Phase3AResult:
+                          repeat_journey: bool = False, preferred_duration: Optional[str] = None,
+                          assessment_provider: Optional[StoryAssessmentProvider] = None,
+                          assessment_cache: Optional[AssessmentCache] = None) -> Phase3AResult:
+    assessment_provider = assessment_provider or MockStoryAssessmentProvider()
+    assessment_cache = assessment_cache or AssessmentCache(cache.directory.parent / "assessment-cache")
+    sources = list(sources or [PlaceMetadataResearchSource(), WikidataResearchSource(), WikipediaSummaryResearchSource()])
+    research = run_research(place, sources, cache, jobs=jobs, depth="base")
+    research, deepening = maybe_deepen_research(place, research, cache, jobs=jobs)
+    assessments = evaluate_storytelling_batch(
+        [place], {place["id"]: research},
+        provider=assessment_provider,
+        cache=assessment_cache,
+        config=config,
+        jobs=jobs,
+    )
+    assessment = assessments[place["id"]]
+    qualification = {
+        "explore": assessment["explore"],
+        "imagine": assessment["imagine"],
+        "angles": assessment.get("angles", []),
+        "assessmentMethod": assessment.get("method"),
+        "uncertainties": assessment.get("uncertainties", []),
+        "deepening": deepening,
+    }
     provider = provider or MockNarrationProvider()
     if provider.paid and not config["safety"]["allowPaidCalls"]:
         raise PermissionError("Paid narration providers are disabled by safety.allowPaidCalls=false")
-    sources = list(sources or [PlaceMetadataResearchSource(), WikidataResearchSource(), WikipediaSummaryResearchSource()])
-    research = run_research(place, sources, cache, jobs=jobs)
-    qualification = qualify_place(place, research)
     narrations = []
-    should_generate_explore = qualification["explore"]["outcome"] == "accepted"
-    if should_generate_explore:
+    if qualification["explore"]["outcome"] == "accepted":
         for duration in build_generation_plan(
             popularity_score=popularity_score,
             repeat_journey=repeat_journey,
@@ -575,12 +887,14 @@ def run_phase3a_for_place(place: dict, *, config: dict, cache: ResearchCache, re
                 "travelContextAllowed": _supports_travel_context(place),
             }
             if jobs is not None:
-                job_key = hashlib.sha256(json.dumps(
-                    {"provider": provider.provider_id, "placeId": place["id"], "duration": duration,
-                     "facts": [fact.get("claimId") for fact in request["selectedFacts"]]},
-                    sort_keys=True).encode("utf-8")).hexdigest()[:20]
+                key = hashlib.sha256(json.dumps({
+                    "provider": provider.provider_id,
+                    "placeId": place["id"],
+                    "duration": duration,
+                    "facts": [fact.get("claimId") for fact in request["selectedFacts"]],
+                }, sort_keys=True).encode("utf-8")).hexdigest()[:20]
                 jobs.submit(
-                    f"generation:{provider.provider_id}:{place['id']}:{duration}:{job_key}",
+                    f"generation:{provider.provider_id}:{place['id']}:{duration}:{key}",
                     "narration_generation",
                     {"placeId": place["id"], "duration": duration, "provider": provider.provider_id},
                     estimate_micro=0,
@@ -596,10 +910,13 @@ def run_phase3a_for_place(place: dict, *, config: dict, cache: ResearchCache, re
                 "textSha256": schema.text_sha256(generated["text"]),
                 "language": "en-US",
                 "variant": {"edition": "phase3a", "depth": duration},
-                "sources": [
-                    {"type": "generated", "ref": "phase3a", "license": "N/A",
-                     "attribution": "Miles Content Engine narration draft", "retrievedAt": _utc_now()}
-                ],
+                "sources": [{
+                    "type": "generated",
+                    "ref": "phase3a",
+                    "license": "N/A",
+                    "attribution": "Miles Content Engine narration draft",
+                    "retrievedAt": _utc_now(),
+                }],
                 "claims": generated.get("claims", []),
                 "validation": {
                     "status": validation["status"],
@@ -620,32 +937,117 @@ def run_phase3a_for_place(place: dict, *, config: dict, cache: ResearchCache, re
                     "createdAt": _utc_now(),
                     "status": "open",
                 })
-    queue_needed = (
-        qualification["explore"]["outcome"] == "needs_review" or
-        qualification["imagine"]["outcome"] == "needs_review" or
-        research["status"] in {"conflicting_evidence", "insufficient_evidence"}
-    )
-    if queue_needed:
+
+    review_needed, review_reasons = _needs_review(qualification, research, place)
+    if review_needed:
         review_queue.enqueue({
             "id": f"review:place:{place['id']}",
             "dedupeKey": f"place:{place['id']}",
             "type": "qualification_or_research",
             "placeId": place["id"],
-            "reason": f"explore={qualification['explore']['outcome']};imagine={qualification['imagine']['outcome']};research={research['status']}",
+            "reason": ",".join(review_reasons),
             "createdAt": _utc_now(),
             "status": "open",
         })
     return Phase3AResult(
         place_id=place["id"],
         qualification=qualification,
-        research_status=research["status"],
+        research_status=research.get("sufficiencyStatus", "insufficient_evidence"),
         narrations=narrations,
-        queued_for_review=queue_needed,
+        queued_for_review=review_needed,
+        review_reasons=review_reasons,
+        storytelling_angles=qualification.get("angles", []),
+        research_depth=research.get("researchDepth", {}),
+        assessment_method=qualification.get("assessmentMethod", "unknown"),
     )
+
+
+def run_phase3a_batch(candidates: Sequence[dict], *, config: dict, research_cache: ResearchCache,
+                      assessment_cache: AssessmentCache, review_queue: ReviewQueue,
+                      jobs: Optional[JobStore] = None, narration_provider: Optional[NarrationProvider] = None,
+                      assessment_provider: Optional[StoryAssessmentProvider] = None,
+                      preferred_duration: Optional[str] = None, max_places: Optional[int] = None) -> dict:
+    narration_provider = narration_provider or MockNarrationProvider()
+    assessment_provider = assessment_provider or MockStoryAssessmentProvider()
+    processed, skipped, deferred = [], [], []
+    selected = list(candidates)
+    if max_places is not None and len(selected) > max(0, int(max_places)):
+        overflow = selected[max(0, int(max_places)):]
+        selected = selected[:max(0, int(max_places))]
+        for item in overflow:
+            skipped.append({"placeId": item["id"], "reason": "max_places_limit"})
+
+    low_priority_categories = {"ordinary_school", "administrative_organization", "radio_station", "utility_structure"}
+    filtered = []
+    for item in selected:
+        discovery = ((item.get("attributes") or {}).get("discovery") or {})
+        if discovery.get("category") in low_priority_categories and float(discovery.get("rankScore") or 0) < 0.58:
+            deferred.append({"placeId": item["id"], "reason": "deterministic_prefilter_low_story_value"})
+            continue
+        filtered.append(item)
+
+    sources = [PlaceMetadataResearchSource(), WikidataResearchSource(), WikipediaSummaryResearchSource()]
+    research_by_place = {}
+    for place in filtered:
+        base_research = run_research(place, sources, research_cache, jobs=jobs, depth="base")
+        deepened, deep_result = maybe_deepen_research(place, base_research, research_cache, jobs=jobs)
+        deepened["deepeningResult"] = deep_result
+        research_by_place[place["id"]] = deepened
+
+    assessments = evaluate_storytelling_batch(
+        filtered,
+        research_by_place,
+        provider=assessment_provider,
+        cache=assessment_cache,
+        config=config,
+        jobs=jobs,
+    )
+
+    for place in filtered:
+        assessment = assessments[place["id"]]
+        research = research_by_place[place["id"]]
+        result = run_phase3a_for_place(
+            place,
+            config=config,
+            cache=research_cache,
+            review_queue=review_queue,
+            jobs=jobs,
+            provider=narration_provider,
+            sources=sources,
+            preferred_duration=preferred_duration,
+            assessment_provider=assessment_provider,
+            assessment_cache=assessment_cache,
+        )
+        processed.append({
+            "placeId": result.place_id,
+            "research": {
+                "retrievalStatus": research.get("retrievalStatus"),
+                "sufficiencyStatus": research.get("sufficiencyStatus"),
+                "depth": result.research_depth,
+                "deepeningResult": research.get("deepeningResult"),
+                "limitations": result.research_depth.get("limitations", []),
+                "sourceRetrieval": research.get("sourceRetrieval", []),
+            },
+            "assessment": {
+                "method": result.assessment_method,
+                "cacheHit": bool(assessment.get("cacheHit")),
+                "explore": result.qualification["explore"],
+                "imagine": result.qualification["imagine"],
+                "angles": result.storytelling_angles,
+                "uncertainties": result.qualification.get("uncertainties", []),
+            },
+            "narrationDrafts": [n["id"] for n in result.narrations],
+            "narrationRecords": result.narrations,
+            "queuedForReview": result.queued_for_review,
+            "reviewReasons": result.review_reasons,
+        })
+    return {"processed": processed, "skipped": skipped, "deferred": deferred}
 
 
 def apply_phase3a_result_to_place(place: dict, result: Phase3AResult):
     attrs = place.setdefault("attributes", {})
     attrs["storyQualification"] = result.qualification
     attrs["phase3aResearchStatus"] = result.research_status
+    attrs["phase3aAngles"] = list(result.storytelling_angles)
+    attrs["phase3aResearchDepth"] = result.research_depth
 

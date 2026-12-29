@@ -115,38 +115,59 @@ def cmd_phase3a(args):
         discover_config = discovery.load_discovery_config(args.discovery_config)
         report = discovery.discover_candidates(lib, discover_config, dry_run=True)
     proposed_places = report.get("proposedPlaces", [])
-    if args.max_places is not None:
-        proposed_places = proposed_places[:max(0, int(args.max_places))]
-    cache = phase3a.ResearchCache(STATE / "research-cache")
+    research_cache = phase3a.ResearchCache(STATE / "research-cache")
+    assessment_cache = phase3a.AssessmentCache(STATE / "assessment-cache")
     review_queue = phase3a.ReviewQueue(STATE / "review-queue.json")
     store = jobs_module.JobStore(STATE / "jobs.json")
-    results = []
-    draft_narrations = []
     base_places = {p["id"]: p for p in lib["places"]}
-    for candidate in proposed_places:
-        place = base_places.get(candidate["id"], candidate)
-        result = phase3a.run_phase3a_for_place(
-            place,
-            config=config,
-            cache=cache,
-            review_queue=review_queue,
-            jobs=store,
-            preferred_duration=args.preferred_duration,
+    candidates = [base_places.get(candidate["id"], candidate) for candidate in proposed_places]
+    workflow = phase3a.run_phase3a_batch(
+        candidates,
+        config=config,
+        research_cache=research_cache,
+        assessment_cache=assessment_cache,
+        review_queue=review_queue,
+        jobs=store,
+        preferred_duration=args.preferred_duration,
+        max_places=args.max_places,
+    )
+    results = workflow["processed"]
+    skipped = workflow["skipped"]
+    deferred = workflow["deferred"]
+    draft_narrations = []
+    for row in results:
+        place = next((p for p in candidates if p["id"] == row["placeId"]), None)
+        if place is None:
+            continue
+        pseudo_result = phase3a.Phase3AResult(
+            place_id=row["placeId"],
+            qualification={
+                "explore": row["assessment"]["explore"],
+                "imagine": row["assessment"]["imagine"],
+                "angles": row["assessment"]["angles"],
+                "assessmentMethod": row["assessment"]["method"],
+                "uncertainties": row["assessment"]["uncertainties"],
+            },
+            research_status=row["research"]["sufficiencyStatus"],
+            narrations=[],
+            queued_for_review=row["queuedForReview"],
+            review_reasons=row["reviewReasons"],
+            storytelling_angles=row["assessment"]["angles"],
+            research_depth=row["research"]["depth"],
+            assessment_method=row["assessment"]["method"],
         )
-        phase3a.apply_phase3a_result_to_place(place, result)
-        results.append({
-            "placeId": result.place_id,
-            "researchStatus": result.research_status,
-            "qualification": result.qualification,
-            "narrationDrafts": [n["id"] for n in result.narrations],
-            "queuedForReview": result.queued_for_review,
-        })
-        draft_narrations.extend(result.narrations)
+        phase3a.apply_phase3a_result_to_place(place, pseudo_result)
+        draft_narrations.extend(row.get("narrationRecords", []))
     output = {
         "createdAt": phase3a._utc_now(),
-        "phase": "3a",
+        "phase": "3a.1",
+        "assessmentLayer": "provider-independent-batch",
         "placesProcessed": len(results),
-        "narrationDrafts": len(draft_narrations),
+        "placesSkipped": len(skipped),
+        "placesDeferred": len(deferred),
+        "narrationDrafts": sum(len(row["narrationDrafts"]) for row in results),
+        "skipped": skipped,
+        "deferred": deferred,
         "results": results,
     }
     if args.out:
@@ -175,10 +196,10 @@ def cmd_phase3a(args):
         target = Path(args.apply_out or (STATE / "phase3a-library.json"))
         publish_module.atomic_write(target, (json.dumps(merged, ensure_ascii=True, indent=1) + "\n").encode("utf-8"))
         print(f"applied phase3a drafts -> {target}")
-    accepted_explore = sum(1 for row in results if row["qualification"]["explore"]["outcome"] == "accepted")
-    accepted_imagine = sum(1 for row in results if row["qualification"]["imagine"]["outcome"] == "accepted")
+    accepted_explore = sum(1 for row in results if row["assessment"]["explore"]["outcome"] == "accepted")
+    accepted_imagine = sum(1 for row in results if row["assessment"]["imagine"]["outcome"] == "accepted")
     needs_review = sum(1 for row in results if row["queuedForReview"])
-    print(f"phase3a places={len(results)} explore_accepted={accepted_explore} imagine_accepted={accepted_imagine} review_queue={needs_review} drafts={len(draft_narrations)}")
+    print(f"phase3a.1 processed={len(results)} skipped={len(skipped)} deferred={len(deferred)} explore_accepted={accepted_explore} imagine_accepted={accepted_imagine} review_queue={needs_review} drafts={output['narrationDrafts']}")
     if args.out:
         print("report", args.out)
 
