@@ -462,6 +462,14 @@ def _run_phase3c_pilot(args):
         config = copy.deepcopy(config)
         config.setdefault("editorial", {})["active"] = True
     use_editorial = editorial.enabled(config)
+    corridor_batch = getattr(args, "corridor_batch", None)
+    if corridor_batch is not None:
+        if not use_editorial or not 1 <= corridor_batch <= 5:
+            raise ValueError("Corridor generation requires editorial mode and a 1–5 location batch per mode.")
+        config = copy.deepcopy(config)
+        # Distinct opt-in corridor scope; legacy 5+5 pilots keep their original caps.
+        config.setdefault("phase3c", {}).setdefault("strictPilotLimits", {}).update(
+            maxExploreDiscoveries=60, maxImagineDiscoveries=60, maxTotalPaidRequests=1500)
     phase3a_report = json.loads(Path(args.phase3a_report).read_text("utf-8"))
     discovery_report = json.loads(Path(args.discovery_report).read_text("utf-8"))
     results = list(phase3a_report.get("results", []))
@@ -471,7 +479,18 @@ def _run_phase3c_pilot(args):
 
     explore_rows = [r for r in results if (((r.get("assessment") or {}).get("explore") or {}).get("outcome") == "accepted")][:explore_limit]
     imagine_rows = [r for r in results if (((r.get("assessment") or {}).get("imagine") or {}).get("outcome") == "accepted")][:imagine_limit]
-    estimate = _estimate_phase3c_pilot_cost(config, explore_count=len(explore_rows), imagine_count=len(imagine_rows))
+    if corridor_batch is not None:
+        if phase3a_report.get("phase") != "4b-candidate-plan":
+            raise ValueError("Corridor batches require a fixed Phase 4B candidate plan.")
+        def in_order(rows, mode):
+            lookup = {r["placeId"]: r for r in rows}
+            order = phase3a_report["candidateOrder"][mode]
+            return [lookup[pid] for pid in order if pid in lookup]
+        explore_rows = in_order(explore_rows, "explore")
+        imagine_rows = in_order(imagine_rows, "imagine")
+    estimate = _estimate_phase3c_pilot_cost(config,
+        explore_count=min(len(explore_rows), corridor_batch) if corridor_batch else len(explore_rows),
+        imagine_count=min(len(imagine_rows), corridor_batch) if corridor_batch else len(imagine_rows))
     pilot = {
         "createdAt": phase3a._utc_now(),
         "phase": editorial.VERSION if use_editorial else "3c",
@@ -493,6 +512,9 @@ def _run_phase3c_pilot(args):
                     "explore": pilot["selectedExplorePlaceIds"], "imagine": pilot["selectedImaginePlaceIds"],
                     "world": [args.world_id, args.world_name, args.world_archetype, args.world_version],
                     "mode": args.narrative_mode, "gemini": config["phase3c"]["gemini"], "version": editorial.VERSION if use_editorial else "3c.1"}
+        if corridor_batch is not None:
+            identity["corridor"] = "4b"
+            identity["candidateOrder"] = phase3a_report["candidateOrder"]
         if use_editorial:
             identity["editorial"] = config["editorial"]
             identity["npsResearchEnabled"] = bool(os.environ.get("NPS_API_KEY"))
@@ -533,7 +555,10 @@ def _run_phase3c_pilot(args):
         research_cache = phase3a.ResearchCache(STATE / "research-cache")
         review_queue = phase3a.ReviewQueue(STATE / "review-queue.json")
         jobs = jobs_module.JobStore(STATE / "jobs.json")
-        for row in explore_rows:
+        explore_work = explore_rows
+        if corridor_batch is not None:
+            explore_work = [r for r in explore_rows if r["placeId"] not in completed][:corridor_batch]
+        for row in explore_work:
             pid = row["placeId"]
             place = places.get(pid)
             if not place:
@@ -586,7 +611,11 @@ def _run_phase3c_pilot(args):
             consistency_model=models.get("worldConsistency") or models.get("assessment") or "gemini-2.5-flash",
         )
         imagine_provider.provider_id += (":3c2" if use_editorial else "") + ":" + digest[:16]
-        subset_report = {"results": imagine_rows}
+        imagine_work = imagine_rows
+        if corridor_batch is not None:
+            # Include completed results to preserve recent editorial context and world memory.
+            imagine_work = imagine_rows[:len(checkpoint["imagine"]) + corridor_batch]
+        subset_report = {"results": imagine_work}
         imagine_result = phase3b.run_phase3b_batch(
             phase3a_report=subset_report,
             world=world,
@@ -623,6 +652,13 @@ def _run_phase3c_pilot(args):
             "noExploreDraft": sum(not row.get("narrationRecords") for row in pilot["live"]["explore"]),
             "noImagineDraft": sum(not row.get("narrationRecord") for row in pilot["live"]["imagine"]["results"])}
         print("Editorial summary:", json.dumps(pilot["editorialSummary"]), flush=True)
+    if corridor_batch is not None:
+        pilot["corridorProgress"] = {
+            "exploreTotal": len(explore_rows), "imagineTotal": len(imagine_rows),
+            "exploreCompleted": len(pilot.get("live", {}).get("explore", [])),
+            "imagineCompleted": len(pilot.get("live", {}).get("imagine", {}).get("results", [])),
+            "maxNewPerMode": corridor_batch}
+        print("Corridor progress:", json.dumps(pilot["corridorProgress"]), flush=True)
     if args.out:
         publish_module.atomic_write(Path(args.out), (json.dumps(pilot, indent=2) + "\n").encode("utf-8"))
         print("report", args.out)
@@ -708,6 +744,7 @@ def main(argv=None):
                    help="Execute live paid provider calls for selected pilot places.")
     p.add_argument("--authorize-paid-generation", action="store_true",
                    help="Required when running live paid provider calls.")
+    p.add_argument("--corridor-batch", type=int, choices=range(1, 6), help="Opt-in resumable corridor batch; requires --editorial.")
     p.add_argument("--max-explore", type=int, default=5)
     p.add_argument("--max-imagine", type=int, default=5)
     p.add_argument("--world-id", default=phase3b.DEFAULT_WORLD_ID)
