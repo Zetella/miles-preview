@@ -25,3 +25,8 @@
 10. **Runtime markers** (`wiki-*`, `area-*`) are built in the browser from live Wikipedia queries. Whether the engine precomputes them, and how they are deduplicated against curated places (today by name + 50 m), needs design.
 11. **Licences.** Wikipedia text is CC BY-SA and photos carry attribution; narration derived from such sources must keep `sources[]` attribution once the engine ingests them.
 12. **No `highway` routes in the catalog.** Imported routes are `local` or `walking`; highway behaviour currently comes from `gate-*` records and runtime road data.
+13. **Discovery is config-driven and dry-run first.** Phase 2 discovery never publishes automatically; it reports proposals and can optionally merge them only as `draft`/`unvalidated`.
+14. **Public source ingestion keeps licensing metadata inline.** OpenStreetMap (ODbL), Wikidata (CC0), and Wikipedia (CC BY-SA) references are preserved per discovery candidate.
+15. **Adaptive density is environment-based.** Selection caps and spacing vary by inferred or explicit environment (`rural`, `urban`, `highway`, `pedestrian`) instead of hardcoded per-location lists.
+16. **Failed source != zero results.** Discovery reports source failures explicitly and marks target/report coverage incomplete; successful source calls with zero matches remain `status=ok` with `count=0`.
+17. **Partial-source safety on apply.** Draft merge (`discover --apply`) is blocked when any source fails unless an operator explicitly opts in with `--allow-partial-sources`.

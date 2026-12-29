@@ -7,4 +7,69 @@ See `../docs/content-engine/` for architecture, roadmap and open issues.
     python3 -m miles_content roundtrip
     python3 -m unittest discover -s tests -t .
 
-No command makes network or paid API calls.
+No command makes paid API calls. `discover` performs read-only requests to public data APIs.
+
+Phase 2 adds reusable geographic discovery with public datasets (OpenStreetMap, Wikidata, Wikipedia):
+
+    python3 -m miles_content discover --config discovery-pilots/thomaston-ga.json --out state/thomaston-discovery.json
+
+`discover` is dry-run by default (no publication); `--apply` merges proposals into a local draft
+library file in `state/` with `publication.status=draft` and `validation.status=unvalidated`.
+`--apply` is safely refused if any source fails unless `--allow-partial-sources` is explicitly set.
+
+## Google Cloud Shell quick start (exact commands)
+
+Clone fresh:
+
+    git clone https://github.com/Zetella/miles-preview.git
+    cd miles-preview/content-engine
+    python3 -m unittest discover -s tests -t .
+    python3 -m miles_content discover --config discovery-pilots/thomaston-ga.json --out state/thomaston-discovery.json
+
+Update an existing clone:
+
+    cd ~/miles-preview
+    git fetch origin
+    git checkout main
+    git pull --ff-only origin main
+    cd content-engine
+    python3 -m unittest discover -s tests -t .
+    python3 -m miles_content discover --config discovery-pilots/thomaston-ga.json --out state/thomaston-discovery.json
+
+## Inspecting the discovery report
+
+Summary and source health:
+
+    cd content-engine
+    python3 - <<'PY'
+    import json
+    r=json.load(open("state/thomaston-discovery.json"))
+    print("coverage:", r["coverage"])
+    for t in r["results"]:
+        print(t["targetId"], "selected=", t["selected"], "coverage=", t["coverage"])
+        print("  bySource=", t["bySource"])
+    PY
+
+Proposed locations with classification and coordinates:
+
+    python3 - <<'PY'
+    import json
+    r=json.load(open("state/thomaston-discovery.json"))
+    for p in r["proposedPlaces"]:
+        d=p["attributes"]["discovery"]
+        print(p["id"], p["name"], p["location"], d["category"], d["candidateKind"], d["rankScore"])
+    PY
+
+Sources, licensing and duplicate exclusions:
+
+    python3 - <<'PY'
+    import json
+    r=json.load(open("state/thomaston-discovery.json"))
+    for p in r["proposedPlaces"][:20]:
+        print("\\n", p["id"])
+        for s in p["sources"]:
+            print(" ", s.get("type"), s.get("ref"), s.get("license"), s.get("url"))
+    print("\\nDuplicate exclusions:")
+    for d in r["duplicates"][:50]:
+        print(" ", d["targetId"], d["id"], d["reason"])
+    PY

@@ -101,6 +101,8 @@
                   "enum": [
                     "curated",
                     "wikipedia",
+                    "wikidata",
+                    "openstreetmap",
                     "nrhp",
                     "gnis",
                     "nps",
@@ -261,6 +263,8 @@
                   "enum": [
                     "curated",
                     "wikipedia",
+                    "wikidata",
+                    "openstreetmap",
                     "nrhp",
                     "gnis",
                     "nps",

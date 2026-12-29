@@ -1,0 +1,69 @@
+{
+  "name": "thomaston-ga-pilot",
+  "description": "Pilot discovery run for ~25 miles around Thomaston, Georgia.",
+  "apiPolicy": {
+    "userAgent": "MilesContentEngine/2.0 (+https://github.com/Zetella/miles-preview)",
+    "minIntervalSeconds": {
+      "openstreetmap": 1.4,
+      "wikidata": 1.4,
+      "wikipedia": 1.1
+    },
+    "timeoutSeconds": {
+      "openstreetmap": 45,
+      "wikidata": 30,
+      "wikipedia": 20
+    },
+    "retry": {
+      "maxAttempts": 3,
+      "backoffSeconds": 0.8
+    },
+    "cache": {
+      "enabled": true,
+      "directory": "state/discovery-cache",
+      "ttlSeconds": 1800
+    }
+  },
+  "classification": {
+    "regionalCategories": ["nature_area", "landmark"]
+  },
+  "limits": {
+    "perSource": 320,
+    "maxDiscoveriesPerTarget": 48,
+    "duplicateDistanceMiles": 0.06,
+    "minSignificance": 0.5
+  },
+  "targets": [
+    {
+      "id": "thomaston-area-25mi",
+      "mode": "area",
+      "journeyKind": "local",
+      "center": [-84.3266, 32.8882],
+      "radiusMiles": 25
+    },
+    {
+      "id": "us19-corridor-thomaston",
+      "mode": "highway_corridor",
+      "journeyKind": "highway",
+      "bufferMiles": 2.3,
+      "polyline": [
+        [-84.351, 32.705],
+        [-84.327, 32.809],
+        [-84.326, 32.888],
+        [-84.309, 33.031],
+        [-84.268, 33.129]
+      ]
+    },
+    {
+      "id": "thomaston-downtown-walk",
+      "mode": "walking_tour",
+      "journeyKind": "walking",
+      "polygon": [
+        [-84.3385, 32.8832],
+        [-84.3291, 32.8832],
+        [-84.3278, 32.8923],
+        [-84.3368, 32.8948],
+        [-84.3412, 32.8897]
+      ]
+    }
+  ]
+}
