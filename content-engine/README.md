@@ -383,3 +383,27 @@ decisions without replacing the live report. With new editorial drafts, the
 engine strips recognized Imagine framing clauses locally and rechecks the
 result before independent review. Unresolved flags stay in review without a
 second full narration request.
+
+### Correct framing in an already approved Imagine story
+
+The same free recovery preview includes approved Imagine stories with
+out-of-world framing. Clean approved stories are excluded. Review the
+original and proposed openings, then approve by exact narration ID. For a
+phrase that cannot be safely detached, supply a complete replacement first
+sentence if the framing is confined to that sentence. Framing deeper in
+the story needs manual review.
+
+    python3 -m miles_content.corridor_pilot recovery-preview
+    python3 -m miles_content.corridor_pilot recovery-preview --narration-id '<id>'
+    python3 -m miles_content.corridor_pilot recovery-approve --narration-id '<id>'
+
+Use the same `--opening 'Replacement sentence.'` on the last two commands
+when supplying a custom opening. The approval is tied to the original and
+corrected text checksums. Existing audio files stay in the cache; the
+builder selects audio by exact narration text. A changed script therefore
+needs a matching recording, while unaffected scripts reuse theirs.
+
+    python3 -m miles_content.corridor_pilot build
+
+This cache-only build does not purchase recordings. The recovery preview
+shows the estimated audio cost if a matching recording is missing.

@@ -150,26 +150,39 @@ def check_draft(payload, request, mode):
             issues.append("unsupported_date")
         if not set(re.findall(r"\b\d+(?:\.\d+)?\b", text)) <= set(re.findall(r"\b\d+(?:\.\d+)?\b", evidence_text)):
             issues.append("unsupported_numeric_detail")
-    elif re.match(r"^\W*(?:in our story|in this (?:imagined|imaginary|fictional) world|"
-                  r"imagine a place|according to the lore here)\b", lower):
-        issues.append("formulaic_opening")
+    else:
+        framing = IMAGINE_FRAMING.search(text)
+        if framing:
+            issues.append("immersion_breaking_framing" if text[:framing.start()].strip(' \t"“')
+                          else "formulaic_opening")
     issues = list(dict.fromkeys(issues))
     return {"score": max(0, 100 - 20*len(issues)), "issues": issues, "wordCount": len(tokens),
             "accepted": not issues, "reusedPhrases": reused}
 
 
+IMAGINE_FRAMING_PHRASES = (
+    "in our story", "in this imagined world", "in this imaginary world", "in this fictional world",
+    "in this fantasy setting", "in this fictional version", "according to the lore here",
+    "here we reimagine", "imagine a place",
+)
+_IMAGINE_FRAMING_PATTERN = r"\b(?:" + "|".join(
+    r"\s+".join(phrase.split()) for phrase in IMAGINE_FRAMING_PHRASES
+) + r")\b"
+IMAGINE_FRAMING = re.compile(_IMAGINE_FRAMING_PATTERN, re.IGNORECASE)
 _IMAGINE_WRAPPER = re.compile(
-    r"^(?:in our story|in this (?:imagined|imaginary|fictional) world|according to the lore here),\s+",
-    re.IGNORECASE,
+    r"^\s*(?:" + "|".join(r"\s+".join(phrase.split()) for phrase in IMAGINE_FRAMING_PHRASES[:-2])
+    + r")[,:—]\s+(?=[A-Za-z])", re.IGNORECASE,
 )
 
 
 def trim_imagine_opening(text):
-    """Remove a known framing clause without rewriting the scene."""
+    """Remove a detachable framing clause and leave the scene intact."""
     match = _IMAGINE_WRAPPER.match(text)
     if not match:
         return text
     scene = text[match.end():]
+    if IMAGINE_FRAMING.search(scene):
+        return text
     return scene[:1].upper() + scene[1:]
 
 
