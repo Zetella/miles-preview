@@ -15,6 +15,7 @@ from pathlib import Path
 from .audio_keys import GEMINI_PROFILE, cache_key
 from .budget import Budget, BudgetError, estimate_micro_usd
 from .config import load_config
+from .corridor_editorial import apply_immersion
 from .publish import atomic_write
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -238,7 +239,8 @@ def main(argv=None):
     p.add_argument("--generate-audio", action="store_true")
     p.add_argument("--build", action="store_true", help="Write miles-pilot.html only when every approved story has verified MP3 audio.")
     args = p.parse_args(argv)
-    rows = approved_stories(read_json(args.report), read_json(args.discovery))
+    report = Path(args.report)
+    rows = approved_stories(apply_immersion(read_json(report), report), read_json(args.discovery))
     config = load_config()
     budget = Budget(STATE / "budget.json", config)
     available = {logical_id(r): checked_audio(r, budget) for r in rows}

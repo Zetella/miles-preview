@@ -258,6 +258,7 @@ def playable_rows(folder, route):
     if report["corridor"]["routeSha256"] != route_digest(route):
         raise ValueError("Route geometry changed after discovery.")
     live = corridor_editorial.apply_recovery(pilot.read_json(folder/"live.json"), folder)
+    corridor_editorial.apply_immersion(live, folder / "live.json")
     rows = pilot.approved_stories(live, report, cap=MAX_PER_MODE*2)
     by_id = {p["id"]:p for p in report["proposedPlaces"]}
     for r in rows:
@@ -313,22 +314,33 @@ def build(folder, route, *, audio=False):
 
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("command",choices=("prepare","generate","build","reassess","regenerate","recovery-preview","recovery-approve"))
+    immersion_commands = ("immersion-preview", "immersion-approve")
+    review_commands = ("reassess", "regenerate", "recovery-preview", "recovery-approve", *immersion_commands)
+    p.add_argument("command", choices=("prepare", "generate", "build", *review_commands))
     p.add_argument("--allow-partial",action="store_true",help="Plan from successful sources even in partially covered sections (preview only).")
     p.add_argument("--live",action="store_true",help="Explicitly authorize paid Gemini text generation; config gate also required.")
     p.add_argument("--batch",type=int,choices=range(1,6),default=5)
     p.add_argument("--audio",action="store_true",help="Request up to ten missing premium recordings; config and interactive authorization required.")
-    p.add_argument("--narration-id", help="Exact flagged draft ID for targeted regeneration.")
+    p.add_argument("--narration-id", help="Exact narration ID for targeted review or regeneration.")
     p.add_argument("--authorize-paid-generation", action="store_true",
                    help="Explicitly authorize paid targeted regeneration.")
     p.add_argument("--opening", help="Replacement first sentence for a specific Imagine draft.")
-    args=p.parse_args(argv)
-    if args.opening is not None and (args.command not in ("recovery-preview", "recovery-approve") or not args.narration_id):
-        p.error("--opening requires recovery-preview or recovery-approve with --narration-id")
-    if args.command in ("reassess", "regenerate", "recovery-preview", "recovery-approve"):
-        if args.command in ("regenerate", "recovery-approve") and not args.narration_id:
+    p.add_argument("--report", type=Path, help="Alternate live report for the immersion commands.")
+    p.add_argument("--expect-text-sha256", help="Proposed narration checksum from immersion-preview.")
+    args = p.parse_args(argv)
+    if args.opening is not None and (args.command not in ("recovery-preview", "recovery-approve", *immersion_commands)
+                                     or not args.narration_id):
+        p.error("--opening requires a preview or approval command with --narration-id")
+    if args.report is not None and args.command not in immersion_commands:
+        p.error("--report requires an immersion command")
+    if args.expect_text_sha256 is not None and args.command != "immersion-approve":
+        p.error("--expect-text-sha256 requires immersion-approve")
+    if args.command in review_commands:
+        if args.command in ("regenerate", "recovery-approve", "immersion-approve") and not args.narration_id:
             p.error(f"{args.command} requires --narration-id")
-        return corridor_editorial.main(args, FOLDER/"live.json")
+        if args.command == "immersion-approve" and not args.expect_text_sha256:
+            p.error("immersion-approve requires --expect-text-sha256 from the preview")
+        return corridor_editorial.main(args, args.report or FOLDER / "live.json")
     route=extract_route((ROOT/"index.html").read_text("utf-8"))
     if args.command=="prepare":
         prepare(FOLDER,route,args.allow_partial)

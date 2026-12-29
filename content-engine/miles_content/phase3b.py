@@ -723,11 +723,16 @@ def run_phase3b_batch(*, phase3a_report: dict, world: dict, base_places: dict[st
             narration_record = _as_narration_record(
                 place, world, variant, perspective, payload, interpretation, generation_mode
             )
+            quality = None
             if use_editorial:
                 quality = payload.get("editorial") or {"accepted": False, "issues": ["missing_editorial_result"]}
                 narration_record["id"] += ":3c2"
                 narration_record["variant"]["edition"] = editorial.VERSION
-                narration_record["editorial"] = quality
+            if editorial.has_imagine_framing(payload["text"]) and (quality is None or quality["accepted"]):
+                quality = {**(quality or {}), "accepted": False, "issues": ["fictional_framing"]}
+            if quality is not None:
+                if use_editorial:
+                    narration_record["editorial"] = quality
                 if not quality["accepted"]:
                     narration_record["validation"]["status"] = "flagged"
                     narration_record["validation"]["checks"] += quality["issues"]
@@ -736,7 +741,7 @@ def run_phase3b_batch(*, phase3a_report: dict, world: dict, base_places: dict[st
                     counts[status] += 1
             counts["generatedNarrations"] += 1
 
-        if not use_editorial or status == "accepted":
+        if status == "accepted" or (not use_editorial and narration_record is None):
             _update_world_memory(world, interpretation, generation_mode=generation_mode)
         result_rows.append({
             "placeId": pid,

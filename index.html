@@ -961,15 +961,15 @@ function forgeType(s){
 function forgedMarker(s,w=currentWorld()){
  const f=worldSetting(w),people=worldCreature(w),type=forgeType(s),k=w.id+'|'+s.key,n=s.name.split(' · ')[0],magic=forgeMagic[w.magic],tone=forgeTone[w.tone];
  const setup={
- fort:['Here at '+n+', imagine '+f.fort+' protecting the roads of '+f.kingdom+'.','The gates were designed by '+f.ancient+' to recognize travelers who carry '+f.object+'.'],
- light:['The tower at '+n+' becomes '+f.light+' in '+w.name+'.','The keeper lights it to guide '+f.travel+' and wandering merchants when the road disappears into fog.'+(customV(w,'sky')||customV(w,'skyPlural')?' At dusk, '+people.skyPlural+' gather around the light.':'')],
- bridge:['This crossing at '+n+' becomes '+f.bridge+'.','The two banks once belonged to '+f.kingdom+' and '+f.rival+'. Both send '+f.guild+' to inspect the crossing each year.'],
- water:['Picture the waters near '+n+' as '+f.water+'.','People tell of '+people.water+' who keeps watch over the current. The local '+f.craft+' gather here when a change in the water is expected.'+(customV(w,'water')||customV(w,'waterPlural')?' This is where '+people.waterPlural+' come after a long day of fishing.':'')],
+ fort:['At '+n+', '+f.fort+' protects the roads of '+f.kingdom+'.','The gates were designed by '+f.ancient+' to recognize travelers who carry '+f.object+'.'],
+ light:['The tower at '+n+' is '+f.light+'.','The keeper lights it to guide '+f.travel+' and wandering merchants when the road disappears into fog.'+(customV(w,'sky')||customV(w,'skyPlural')?' At dusk, '+people.skyPlural+' gather around the light.':'')],
+ bridge:['The crossing at '+n+' is '+f.bridge+'.','The two banks once belonged to '+f.kingdom+' and '+f.rival+'. Both send '+f.guild+' to inspect the crossing each year.'],
+ water:['Near '+n+', travelers come to '+f.water+'.','People tell of '+people.water+' who keeps watch over the current. The local '+f.craft+' gather here when a change in the water is expected.'+(customV(w,'water')||customV(w,'waterPlural')?' This is where '+people.waterPlural+' come after a long day of fishing.':'')],
  hall:['At '+n+', you are passing '+f.hall+' of '+f.kingdom+'.','An old agreement with '+f.rival+' is kept here, and '+people.keeper+' is responsible for its safekeeping.'],
  memorial:['The landmark at '+n+' remembers travelers who helped guide others home in the age of '+f.ancient+'.','Its keepers leave '+f.object+' beside the names in honor of forgotten journeys.'],
- woods:['The landscape around '+n+' becomes '+f.woods+'.','People say '+people.woods+' follows the edges of this place; '+people.keeper+' watches from the nearby shelter.'],
- work:['In this imagined world, '+n+' is '+f.work+'.','The workers of '+f.guild+' maintain '+f.power+' here and exchange stories with passing '+people.group+'.'],
- rest:['Look toward '+n+' and imagine '+f.rest+'.','The owner keeps '+f.object+' by the entrance, a sign that travelers of '+f.kingdom+' may rest here.'+(f.currency?' A few '+f.currency+' will buy a hot meal.':'')],
+ woods:['Around '+n+' lies '+f.woods+'.','People say '+people.woods+' follows the edges of this place; '+people.keeper+' watches from the nearby shelter.'],
+ work:[n+' is '+f.work+'.','The workers of '+f.guild+' maintain '+f.power+' here and exchange stories with passing '+people.group+'.'],
+ rest:['At '+n+', travelers can rest at '+f.rest+'.','The owner keeps '+f.object+' by the entrance, a sign that travelers of '+f.kingdom+' may rest here.'+(f.currency?' A few '+f.currency+' will buy a hot meal.':'')],
  gateway:['At the turning for '+n+', the road of '+f.kingdom+' meets a trade route toward '+f.rival+'.','The merchants of '+f.guild+' keep a marker with '+f.object+' at the junction so no traveler misses the turn.'],
  town:['In '+w.name+', the place we call '+n+' is '+f.town+'.','It is a meeting point for '+people.group+' and the merchants of '+f.guild+'.']
  }[type];
@@ -2430,9 +2430,9 @@ function fantasyExtras(){
  const tones=(id)=>forgePick(tone,w.id+id);
  const stories={
  lore:[
- ['The roads of '+f.kingdom,'In the imagined lands near '+region+', the roads once linked '+f.kingdom+' and '+f.rival+'. Members of '+f.guild+' still keep old travel records of the crossings. '+tones('lore1')],
+ ['The roads of '+f.kingdom,'The roads near '+region+' once linked '+f.kingdom+' and '+f.rival+'. Members of '+f.guild+' still keep old travel records of the crossings. '+tones('lore1')],
  ['Travelers’ signs','In '+w.name+', a sign marked with '+f.object+' means the roadkeeper can offer shelter. Look for these signs in the stories of roadside villages. '+tones('lore2')],
- ['Maps of the border','The route through '+region+' is a trade road in our imagined world. '+f.ancient+' made charts of the valleys, and '+f.guild+' still use copies when the weather turns. '+tones('lore3')]],
+ ['Maps of the border','The route through '+region+' is a trade road. '+f.ancient+' made charts of the valleys, and '+f.guild+' still use copies when the weather turns. '+tones('lore3')]],
  creatures:[
  ['The road’s unusual neighbor','In '+w.name+', travelers sometimes tell stories about '+people.creature+'. '+people.trait+(!classic&&(customV(w,'water')||customV(w,'waterPlural'))?' Along the water, '+people.waterPlural+' often gather after fishing.':'')+' The keepers advise leaving it in peace and enjoying the view from the road. '+tones('creatures1')],
  ['A strange encounter',classic?'A wind eel can borrow a lighthouse beam in a drop of water, then carry the light beneath the waves. In the Marches, sailors watch for these lights before a storm.':people.keeper.charAt(0).toUpperCase()+people.keeper.slice(1)+' keeps records of sightings of unusual creatures. The merchants of '+f.guild+' trade these descriptions and add them to their travel journals.'+((customV(w,'sky')||customV(w,'skyPlural'))?' Travelers sometimes spot '+people.skyPlural+' overhead.':'')],
