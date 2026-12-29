@@ -1,4 +1,4 @@
-# Miles Content Engine (through Phase 3A.1)
+# Miles Content Engine (through Phase 3B)
 
 Offline tooling for the central content schema, legacy import/export, budget ledger and job tracking.
 See `../docs/content-engine/` for architecture, roadmap and open issues.
@@ -30,6 +30,17 @@ flags unsupported/conflicting content, separates Explore vs Imagine qualificatio
 - research retrieval status vs evidence sufficiency
 - assessment method, confidence, uncertainties, and storytelling angles
 - skipped/deferred candidates with reasons (for example `max_places_limit`)
+
+Phase 3B adds persistent fictional worldbuilding and Imagine narration generation on top of
+Phase 3A.1 eligibility outputs:
+
+    python3 -m miles_content phase3b --phase3a-report state/thomaston-phase3a-v2.json --out state/thomaston-phase3b.json
+
+`phase3b` preserves real place IDs/coordinates, keeps Explore and Imagine independent, stores
+world memory and lore in `content-engine/state/worlds/`, and caches fictional interpretations
+and narration drafts by `(placeId, worldId, worldVersion, variant, perspective, world-config digest)`.
+Default world is `glasswater-marches`; additional world archetypes and custom world config/bible
+can be supplied without code changes.
 
 ## Google Cloud Shell quick start (exact commands)
 
