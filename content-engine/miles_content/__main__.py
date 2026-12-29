@@ -12,7 +12,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import discovery, jobs as jobs_module, legacy, phase3a, phase3b, publish as publish_module, schema
+from . import discovery, jobs as jobs_module, legacy, phase3a, phase3b, publish as publish_module, schema, editorial
 from .budget import Budget, BudgetError, MICRO
 from .config import load_config
 from .phase3c_provider import (
@@ -81,10 +81,16 @@ def _estimate_phase3c_pilot_cost(config: dict, *, explore_count: int, imagine_co
         "worldConsistency": {"in": 1400, "out": 220, "count": imagine_count},
         "imagineNarration": {"in": 1700, "out": 360, "count": imagine_count},
     }
+    if editorial.enabled(config):
+        turns = min(1, max(0, int((config.get("editorial") or {}).get("maxRevisions", 1)))) + 1
+        assumptions["assessment"]["in"] = 5000
+        assumptions["exploreNarration"].update({"in": 4500, "count": explore_count * turns})
+        assumptions["imagineNarration"].update({"in": 5000, "count": imagine_count * turns})
+        assumptions["editorialReview"] = {"in": 7000, "out": 2048, "count": (explore_count + imagine_count) * turns}
     rows = []
     total_micro = 0
     output_defaults = {"assessment": 3072, "exploreNarration": 4096,
-                       "imagineWorldbuilding": 4096, "worldConsistency": 2048, "imagineNarration": 3072}
+                       "imagineWorldbuilding": 4096, "worldConsistency": 2048, "imagineNarration": 3072, "editorialReview": 2048}
     for task_key, meta in assumptions.items():
         meta["out"] = int((gemini_cfg.get("outputTokensByTask") or {}).get(task_key, output_defaults[task_key]))
         model = models.get(task_key) or models.get("assessment") or "gemini-2.5-flash"
@@ -452,6 +458,10 @@ def cmd_phase3c_pilot(args):
 
 def _run_phase3c_pilot(args):
     config = load_config()
+    if getattr(args, "editorial", False):
+        config = copy.deepcopy(config)
+        config.setdefault("editorial", {})["active"] = True
+    use_editorial = editorial.enabled(config)
     phase3a_report = json.loads(Path(args.phase3a_report).read_text("utf-8"))
     discovery_report = json.loads(Path(args.discovery_report).read_text("utf-8"))
     results = list(phase3a_report.get("results", []))
@@ -464,7 +474,7 @@ def _run_phase3c_pilot(args):
     estimate = _estimate_phase3c_pilot_cost(config, explore_count=len(explore_rows), imagine_count=len(imagine_rows))
     pilot = {
         "createdAt": phase3a._utc_now(),
-        "phase": "3c",
+        "phase": editorial.VERSION if use_editorial else "3c",
         "mode": "preview" if not args.run_live else "live",
         "provider": args.provider,
         "selectedExplorePlaceIds": [r["placeId"] for r in explore_rows],
@@ -482,7 +492,10 @@ def _run_phase3c_pilot(args):
         identity = {"phase3a": results, "discovery": discovery_report.get("proposedPlaces", []),
                     "explore": pilot["selectedExplorePlaceIds"], "imagine": pilot["selectedImaginePlaceIds"],
                     "world": [args.world_id, args.world_name, args.world_archetype, args.world_version],
-                    "mode": args.narrative_mode, "gemini": config["phase3c"]["gemini"], "version": "3c.1"}
+                    "mode": args.narrative_mode, "gemini": config["phase3c"]["gemini"], "version": editorial.VERSION if use_editorial else "3c.1"}
+        if use_editorial:
+            identity["editorial"] = config["editorial"]
+            identity["npsResearchEnabled"] = bool(os.environ.get("NPS_API_KEY"))
         digest = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
         checkpoint_path = STATE / "phase3c-pilots" / (digest + ".json")
         checkpoint = (json.loads(checkpoint_path.read_text("utf-8")) if checkpoint_path.exists()
@@ -498,7 +511,7 @@ def _run_phase3c_pilot(args):
             places.setdefault(place["id"], place)
         gemini = _gemini_components(
             config,
-            stage_name="phase3c-pilot",
+            stage_name="phase3c2-pilot" if use_editorial else "phase3c-pilot",
             authorize_paid_generation=args.authorize_paid_generation, request_scope=digest, progress=progress,
         )
         models = gemini["models"]
@@ -512,6 +525,9 @@ def _run_phase3c_pilot(args):
             guard=gemini["guard"],
             model=models.get("assessment") or "gemini-2.5-flash",
         )
+        if use_editorial:
+            narration_provider.provider_id += ":3c2"
+            assessment_provider.provider_id += ":3c2:" + digest[:16]
         explore_out = checkpoint["explore"]
         completed = {r["placeId"] for r in explore_out}
         research_cache = phase3a.ResearchCache(STATE / "research-cache")
@@ -536,14 +552,17 @@ def _run_phase3c_pilot(args):
                 preferred_duration="standard",
                 assessment_provider=assessment_provider,
                 assessment_cache=phase3a.AssessmentCache(STATE / "assessment-cache"),
+                **({"recent_narrations": [n["text"] for prev in explore_out for n in prev.get("narrationRecords", [])]} if use_editorial else {}),
             )
             explore_out.append({
                 "placeId": pid,
+                "placeName": place.get("name", pid),
                 "exploreOutcome": result.qualification["explore"]["outcome"],
                 "imagineOutcome": result.qualification["imagine"]["outcome"],
                 "narrationDraftIds": [n["id"] for n in result.narrations],
                 "reviewReasons": result.review_reasons,
                 "narrationRecords": result.narrations,
+                **({"editorialResearch": result.editorial_research} if use_editorial else {}),
             })
             save_checkpoint()
 
@@ -566,7 +585,7 @@ def _run_phase3c_pilot(args):
             narration_model=models.get("imagineNarration") or models.get("assessment") or "gemini-2.5-flash",
             consistency_model=models.get("worldConsistency") or models.get("assessment") or "gemini-2.5-flash",
         )
-        imagine_provider.provider_id += ":" + digest[:16]
+        imagine_provider.provider_id += (":3c2" if use_editorial else "") + ":" + digest[:16]
         subset_report = {"results": imagine_rows}
         imagine_result = phase3b.run_phase3b_batch(
             phase3a_report=subset_report,
@@ -594,6 +613,16 @@ def _run_phase3c_pilot(args):
                                "ledgerStatus": gemini["budget"].status()},
         }
 
+    if use_editorial and args.run_live:
+        all_drafts = [n for row in pilot["live"]["explore"] for n in row.get("narrationRecords", [])]
+        all_drafts += [row["narrationRecord"] for row in pilot["live"]["imagine"]["results"] if row.get("narrationRecord")]
+        pilot["editorialSummary"] = {"drafts": len(all_drafts),
+            "passed": sum(n["validation"]["status"] == "auto_passed" for n in all_drafts),
+            "flagged": sum(n["validation"]["status"] == "flagged" for n in all_drafts),
+            "revisions": sum(max(0, len((n.get("editorial") or {}).get("attempts", []))-1) for n in all_drafts),
+            "noExploreDraft": sum(not row.get("narrationRecords") for row in pilot["live"]["explore"]),
+            "noImagineDraft": sum(not row.get("narrationRecord") for row in pilot["live"]["imagine"]["results"])}
+        print("Editorial summary:", json.dumps(pilot["editorialSummary"]), flush=True)
     if args.out:
         publish_module.atomic_write(Path(args.out), (json.dumps(pilot, indent=2) + "\n").encode("utf-8"))
         print("report", args.out)
@@ -674,6 +703,7 @@ def main(argv=None):
     p.add_argument("--discovery-report", required=True, help="Discovery report JSON with place metadata.")
     p.add_argument("--out", help="Where to write the pilot report JSON.")
     p.add_argument("--provider", choices=("mock", "gemini"), default="mock")
+    p.add_argument("--editorial", action="store_true", help="Opt into Phase 3C.2 research and quality gates with a separate draft checkpoint.")
     p.add_argument("--run-live", action="store_true",
                    help="Execute live paid provider calls for selected pilot places.")
     p.add_argument("--authorize-paid-generation", action="store_true",
