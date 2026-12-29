@@ -10,7 +10,7 @@ import math
 import sys
 from pathlib import Path
 
-from . import discovery, legacy, playable_pilot as pilot
+from . import corridor_editorial, discovery, legacy, playable_pilot as pilot
 from .budget import Budget, BudgetError, estimate_micro_usd
 from .audio_keys import GEMINI_PROFILE
 from .config import load_config
@@ -257,7 +257,8 @@ def playable_rows(folder, route):
     report = pilot.read_json(folder/"discovery.json")
     if report["corridor"]["routeSha256"] != route_digest(route):
         raise ValueError("Route geometry changed after discovery.")
-    rows = pilot.approved_stories(pilot.read_json(folder/"live.json"), report, cap=MAX_PER_MODE*2)
+    live = corridor_editorial.apply_recovery(pilot.read_json(folder/"live.json"), folder)
+    rows = pilot.approved_stories(live, report, cap=MAX_PER_MODE*2)
     by_id = {p["id"]:p for p in report["proposedPlaces"]}
     for r in rows:
         p = by_id[r["id"]]
@@ -312,12 +313,22 @@ def build(folder, route, *, audio=False):
 
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("command",choices=("prepare","generate","build"))
+    p.add_argument("command",choices=("prepare","generate","build","reassess","regenerate","recovery-preview","recovery-approve"))
     p.add_argument("--allow-partial",action="store_true",help="Plan from successful sources even in partially covered sections (preview only).")
     p.add_argument("--live",action="store_true",help="Explicitly authorize paid Gemini text generation; config gate also required.")
     p.add_argument("--batch",type=int,choices=range(1,6),default=5)
     p.add_argument("--audio",action="store_true",help="Request up to ten missing premium recordings; config and interactive authorization required.")
+    p.add_argument("--narration-id", help="Exact flagged draft ID for targeted regeneration.")
+    p.add_argument("--authorize-paid-generation", action="store_true",
+                   help="Explicitly authorize paid targeted regeneration.")
+    p.add_argument("--opening", help="Replacement first sentence for a specific Imagine draft.")
     args=p.parse_args(argv)
+    if args.opening is not None and (args.command not in ("recovery-preview", "recovery-approve") or not args.narration_id):
+        p.error("--opening requires recovery-preview or recovery-approve with --narration-id")
+    if args.command in ("reassess", "regenerate", "recovery-preview", "recovery-approve"):
+        if args.command in ("regenerate", "recovery-approve") and not args.narration_id:
+            p.error(f"{args.command} requires --narration-id")
+        return corridor_editorial.main(args, FOLDER/"live.json")
     route=extract_route((ROOT/"index.html").read_text("utf-8"))
     if args.command=="prepare":
         prepare(FOLDER,route,args.allow_partial)

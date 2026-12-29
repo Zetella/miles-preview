@@ -17,6 +17,22 @@ def words(text):
     return re.findall(r"[a-z0-9]+(?:'[a-z]+)?", (text or "").lower())
 
 
+def incomplete_sentence(text):
+    """Catch obvious cutoffs, including an excerpt ending at a name initial."""
+    text = text.strip().rstrip('"”’)')
+    return (not text.endswith((".", "!", "?"))
+            or text.endswith(("...", "…"))
+            or bool(re.search(r"\b(?:[A-Z]|Mr|Mrs|Ms|Dr|Prof)\.$", text))
+            or bool(re.search(r"\b(?:and|or|the|of|to|with|by|because)\.$", text, re.I)))
+
+
+def incomplete_person_name(text):
+    return bool(re.search(
+        r"\b(?:Mr|Mrs|Ms|Dr|Prof)\.\s+(?:[A-Z]\.\s*)+(?=$|[^\w\s]|[a-z])"
+        r"|\b[A-Z][a-z]+\s+[A-Z]\.(?=$|\s+(?:[a-z]|The\b|This\b|That\b|It\b|He\b|She\b|They\b)|[,;])", text
+    ))
+
+
 def concrete_facts(research, limit=8):
     refs = research.get("references", [])
     facts, seen = [], set()
@@ -24,6 +40,8 @@ def concrete_facts(research, limit=8):
     for fact in research.get("facts", []):
         statement = str(fact.get("statement", ""))
         lower = statement.lower()
+        if incomplete_sentence(statement) or incomplete_person_name(statement):
+            continue
         if fact.get("evidenceType") != "documented" or fact.get("claimKey") in conflicts:
             continue
         if not fact.get("storyScope") or not any(
@@ -61,7 +79,7 @@ def concrete_facts(research, limit=8):
 
 
 def explore_duration(facts):
-    return "extended" if len(facts) >= 7 else "standard" if len(facts) >= 4 else "short"
+    return "standard" if len(facts) >= 4 else "short"
 
 
 def recent_context(texts):
@@ -85,6 +103,8 @@ def check_draft(payload, request, mode):
     issues = []
     minimum, maximum = {"short": (22, 65), "standard": (55, 135), "extended": (115, 285)}.get(
         request.get("duration") or request.get("variant"), (30, 150))
+    if mode == "explore" and request.get("duration") == "standard":
+        minimum, maximum = 22, 235  # The prompt targets 120–220 when evidence supports it.
     if not minimum <= len(tokens) <= maximum:
         issues.append("duration_word_count")
     if re.match(r"^(passing through|as you travel|welcome to|take note of|listen closely|keep your eyes|keep an ear out)\b", lower):
@@ -114,38 +134,67 @@ def check_draft(payload, request, mode):
                 used.add(fact["claimId"])
         if len(used) < min(2, len(selected)) or not selected:
             issues.append("insufficient_used_evidence")
+        if incomplete_sentence(text):
+            issues.append("unfinished_sentence")
+        if incomplete_person_name(text):
+            issues.append("incomplete_person_name")
+        if any(incomplete_sentence(f["statement"]) or incomplete_person_name(f["statement"])
+               for cid, f in selected.items() if cid in used):
+            issues.append("truncated_evidence")
         evidence_text = " ".join(f["statement"] for f in selected.values())
+        months = (r"January|February|March|April|May|June|July|August|September|October|November|December")
+        dates = rf"\b(?:{months})\s+\d{{1,2}}(?:,?\s+\d{{4}})?\b"
+        if not {m.lower() for m in re.findall(dates, text, re.I)} <= {
+            m.lower() for m in re.findall(dates, evidence_text, re.I)
+        }:
+            issues.append("unsupported_date")
         if not set(re.findall(r"\b\d+(?:\.\d+)?\b", text)) <= set(re.findall(r"\b\d+(?:\.\d+)?\b", evidence_text)):
             issues.append("unsupported_numeric_detail")
-    else:
-        if not re.search(r"\b(in this (?:imagined|imaginary|fictional) world|in the (?:realm|world|tales|lore) of|in our story|in this tale|imagine)\b", lower):
-            issues.append("fictional_framing_missing")
+    elif re.match(r"^\W*(?:in our story|in this (?:imagined|imaginary|fictional) world|"
+                  r"imagine a place|according to the lore here)\b", lower):
+        issues.append("formulaic_opening")
     issues = list(dict.fromkeys(issues))
     return {"score": max(0, 100 - 20*len(issues)), "issues": issues, "wordCount": len(tokens),
             "accepted": not issues, "reusedPhrases": reused}
 
 
+_IMAGINE_WRAPPER = re.compile(
+    r"^(?:in our story|in this (?:imagined|imaginary|fictional) world|according to the lore here),\s+",
+    re.IGNORECASE,
+)
+
+
+def trim_imagine_opening(text):
+    """Remove a known framing clause without rewriting the scene."""
+    match = _IMAGINE_WRAPPER.match(text)
+    if not match:
+        return text
+    scene = text[match.end():]
+    return scene[:1].upper() + scene[1:]
+
+
 def generate_reviewed(provider, request, mode, config):
-    """At most one content revision. Every provider call still passes its existing budget guard."""
-    attempts = min(1, max(0, int((config.get("editorial") or {}).get("maxRevisions", 1)))) + 1
+    """Apply a narrow local style edit when possible, then review the resulting draft."""
+    payload = provider.generate({**request, "editorialAttempt": 0})
+    quality = check_draft(payload, request, mode)
     history = []
-    for index in range(attempts):
-        current = {**request, "editorialAttempt": index}
-        if history:
-            current["editorialFeedback"] = history[-1]["issues"]
-        payload = provider.generate(current)
-        quality = check_draft(payload, current, mode)
-        if quality["accepted"] and hasattr(provider, "review_draft"):
-            review = provider.review_draft(current, payload, mode)
-            if not review.get("accepted") or review.get("issues"):
-                quality["accepted"] = False
-                quality["issues"].extend(str(issue)[:160] for issue in review.get("issues", []) or ["editor_review_rejected"])
-                quality["score"] = min(quality["score"], 60)
-            quality["modelReview"] = review
-        history.append(quality)
-        if quality["accepted"]:
-            break
-    return payload, {**history[-1], "attempts": history, "policyVersion": VERSION}
+    if (mode == "imagine" and (config.get("editorial") or {}).get("maxRevisions", 1)
+            and set(quality["issues"]) in ({"formulaic_opening"}, {"formulaic_opening", "repeated_opening"})):
+        revised = trim_imagine_opening(payload["text"])
+        if revised != payload["text"]:
+            history.append(quality)
+            payload = {**payload, "text": revised}
+            quality = check_draft(payload, request, mode)
+            quality["revision"] = "removed_stock_opening"
+    if quality["accepted"] and hasattr(provider, "review_draft"):
+        review = provider.review_draft(request, payload, mode)
+        if not review.get("accepted") or review.get("issues"):
+            quality["accepted"] = False
+            quality["issues"].extend(str(issue)[:160] for issue in review.get("issues", []) or ["editor_review_rejected"])
+            quality["score"] = min(quality["score"], 60)
+        quality["modelReview"] = review
+    history.append(quality)
+    return payload, {**quality, "attempts": history, "policyVersion": VERSION}
 
 
 def theme_for(index):

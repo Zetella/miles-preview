@@ -329,3 +329,57 @@ After checking the preview, the owner can explicitly commit and push the single
 HTML file for GitHub Pages (no automatic publication). Restore paid calls to
 disabled when done. If the file exceeds 85 MB the builder stops; a future asset
 packaging step is needed before expanding it further.
+### Reassess existing I-75 drafts
+
+From `content-engine/` in the Cloud Shell checkout containing the live report:
+
+    python3 -m miles_content.corridor_pilot reassess
+
+This prints a free, deterministic reassessment of flagged drafts from
+`state/corridor-i75/live.json`, including their IDs and prior issues. Passing
+the offline checks does not approve a draft or clear prior model-review
+findings. The report, approvals and checkpoints are left intact.
+
+To request a replacement for one flagged, unpublished draft, explicitly
+authorize paid calls in the config and select its full narration ID:
+
+    python3 -m miles_content.corridor_pilot regenerate --narration-id '<id from reassess>' --authorize-paid-generation
+
+This is a paid command. It uses the shared budget guard, saved Explore
+evidence or the saved Imagine interpretation and canon reconstructed from
+approved stories in the report. It prints a separate replacement proposal
+for review. It does not advance the corridor, replace the saved draft,
+synthesize audio, or publish. Reconcile uncertain charges through the
+existing ledger recovery workflow before retrying a failed paid call.
+
+### Recover the flagged I-75 drafts
+
+Preview the actions and costs without making API calls:
+
+    python3 -m miles_content.corridor_pilot recovery-preview
+
+Text recovery costs $0. The audio estimate assumes each proposed recording
+is missing from the cache. An exact-text cached recording can be reused.
+Cordele remains on a factual hold. The preview shows a proposed opening where
+it can remove a stock phrase safely. Otherwise supply a replacement opening
+that retains the facts of the original scene:
+
+    python3 -m miles_content.corridor_pilot recovery-preview --narration-id '<id>' --opening '<reviewed opening sentence>'
+
+To record the owner's existing approval for Old Fessenden Imagine:
+
+    python3 -m miles_content.corridor_pilot recovery-approve --narration-id wikidata-q7083972:phase3b:glasswater-marches:v1:standard:traveler:live:3c2
+
+For Stephen Foster, Fort Valley or Adel, use the exact ID from the preview
+and approve only after checking the proposed opening against the story and
+world lore. Use the same `--opening` value for preview and approval if you
+provided one. The body after the first sentence stays byte-for-byte the same.
+
+    python3 -m miles_content.corridor_pilot recovery-approve --narration-id '<id>'
+
+Approvals are stored separately in `state/corridor-i75/editorial-recovery/`
+and tied to the original draft's checksum. A cache-only `build` reads those
+decisions without replacing the live report. With new editorial drafts, the
+engine strips recognized Imagine framing clauses locally and rechecks the
+result before independent review. Unresolved flags stay in review without a
+second full narration request.
