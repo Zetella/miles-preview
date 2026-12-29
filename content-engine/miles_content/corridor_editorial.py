@@ -138,7 +138,7 @@ def opening_parts(text):
     return text[:match.start()], text[match.start():]
 
 
-def recovery_candidate(row, draft, opening=None):
+def recovery_candidate(row, draft, opening=None, *, recorded=False):
     narration_id = draft["id"]
     original = draft["text"]
     if draft["experience"] != "imagine" or not is_flagged(draft):
@@ -160,8 +160,12 @@ def recovery_candidate(row, draft, opening=None):
     else:
         raise ValueError("This narration is not eligible for Imagine recovery.")
     quality = editorial.check_draft({**draft, "text": revised}, review_request(row, draft), "imagine")
-    if not quality["accepted"]:
-        raise ValueError("Proposed narration still has flags: " + ", ".join(quality["issues"]))
+    issues = quality["issues"]
+    if recorded or narration_id == APPROVED_IMAGINE:
+        # Keep historical decisions readable so the immersion workflow can review them.
+        issues = [issue for issue in issues if issue != "fictional_framing"]
+    if issues:
+        raise ValueError("Proposed narration still has flags: " + ", ".join(issues))
     return revised
 
 
@@ -180,7 +184,7 @@ def apply_recovery(report, folder):
         saved = json.loads(path.read_text(encoding="utf-8"))
         if saved["narrationId"] != draft["id"] or saved["originalTextSha256"] != draft["textSha256"]:
             raise ValueError("Recovery approval no longer matches the source draft.")
-        revised = recovery_candidate(row, draft, saved["opening"])
+        revised = recovery_candidate(row, draft, saved["opening"], recorded=True)
         draft.update(text=revised, textSha256=text_sha256(revised))
         draft["validation"] = {**draft["validation"], "status": "human_approved",
                                "notes": "Approved through corridor editorial recovery."}
@@ -231,24 +235,136 @@ def approve_recovery(report, folder, narration_id, opening):
             continue
         recovery_candidate(row, draft, opening)
         path = approval_path(folder, narration_id)
-        path.parent.mkdir(parents=True, exist_ok=True)
         decision = {"narrationId": narration_id, "originalTextSha256": draft["textSha256"], "opening": opening}
-        with path.with_suffix(".lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            if path.exists():
-                if json.loads(path.read_text(encoding="utf-8")) != decision:
-                    raise ValueError("A different recovery decision is already recorded for this draft.")
-            else:
-                atomic_write(path, json.dumps(decision, indent=2).encode("utf-8"))
-        return {"approvalRecorded": narration_id, "path": str(path)}
+        return record_approval(path, decision)
     raise ValueError("No matching narration.")
+
+
+def record_approval(path, decision):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if path.exists():
+            if json.loads(path.read_text(encoding="utf-8")) != decision:
+                raise ValueError("A different recovery decision is already recorded for this narration.")
+        else:
+            atomic_write(path, json.dumps(decision, indent=2).encode("utf-8"))
+    return {"approvalRecorded": decision["narrationId"], "path": str(path)}
+
+
+def approved_imagine(report):
+    for row in report["live"]["imagine"]["results"]:
+        draft = row.get("narrationRecord")
+        if not draft or draft.get("experience") != "imagine":
+            continue
+        status = draft["validation"]["status"]
+        if status == "human_approved" or (status == "auto_passed" and draft.get("editorial", {}).get("accepted")):
+            yield row, draft
+
+
+def immersion_candidate(row, draft, opening=None):
+    original = draft["text"]
+    if text_sha256(original) != draft["textSha256"]:
+        raise ValueError("The saved narration text does not match its checksum.")
+    if row.get("consistencyContradictions"):
+        raise ValueError("Resolve the saved lore contradictions before approving this narration.")
+    if not editorial.has_imagine_framing(original):
+        raise ValueError("This narration has no recognized fictional framing.")
+    try:
+        old_opening, body = opening_parts(original)
+    except ValueError:
+        old_opening, body = original, ""
+    if editorial.has_imagine_framing(body):
+        raise ValueError("Fictional framing after the opening requires separate editorial review.")
+    revised = editorial.trim_imagine_opening(old_opening) if opening is None else opening.strip()
+    if revised == old_opening or editorial.has_imagine_framing(revised):
+        raise ValueError("Supply a reviewed first sentence with --opening.")
+    if "\n" in revised or "\r" in revised or editorial.incomplete_sentence(revised):
+        raise ValueError("Provide a complete opening sentence on one line.")
+    if opening is not None:
+        try:
+            opening_parts(revised)
+        except ValueError:
+            pass
+        else:
+            raise ValueError("Provide only the first sentence.")
+    return old_opening, revised, revised + body
+
+
+def immersion_approval_path(report_path, narration_id):
+    return report_path.parent / (report_path.name + ".immersion-approvals") / (text_sha256(narration_id) + ".json")
+
+
+def immersion_preview(report, report_path, narration_id=None, opening=None):
+    actions = []
+    config = load_config()
+    for row, draft in approved_imagine(report):
+        if narration_id and narration_id != draft["id"]:
+            continue
+        if not editorial.has_imagine_framing(draft["text"]):
+            if narration_id:
+                raise ValueError("This narration has no recognized fictional framing.")
+            continue
+        item = {"narrationId": draft["id"], "placeName": row["placeName"], "textEstimateUsd": 0,
+                "originalTextSha256": draft["textSha256"], "originalText": draft["text"]}
+        actions.append(item)
+        path = immersion_approval_path(report_path, draft["id"])
+        saved = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+        try:
+            old, new, text = immersion_candidate(row, draft, saved["opening"] if saved and opening is None else opening)
+        except ValueError as exc:
+            item["blocker"] = str(exc)
+            continue
+        item.update(originalOpening=old, proposedOpening=new, proposedTextSha256=text_sha256(text),
+                    audioEstimateUsdIfCacheMiss=estimate_micro_usd(config["pricing"], GEMINI_PROFILE, text) / MICRO)
+        item["approvalRecorded"] = bool(saved and saved["originalTextSha256"] == draft["textSha256"]
+                                        and saved["proposedTextSha256"] == item["proposedTextSha256"])
+    if narration_id and not actions:
+        raise ValueError("No matching approved Imagine narration.")
+    return {"mode": "free-immersion-preview", "actions": actions}
+
+
+def approve_immersion(report, report_path, narration_id, opening, expected_sha):
+    for row, draft in approved_imagine(report):
+        if draft["id"] != narration_id:
+            continue
+        _, _, text = immersion_candidate(row, draft, opening)
+        if text_sha256(text) != expected_sha:
+            raise ValueError("Preview checksum no longer matches the correction. Run immersion-preview again.")
+        decision = {"narrationId": narration_id, "originalTextSha256": draft["textSha256"],
+                    "proposedTextSha256": expected_sha, "opening": opening}
+        return record_approval(immersion_approval_path(report_path, narration_id), decision)
+    raise ValueError("No matching approved Imagine narration.")
+
+
+def apply_immersion(report, report_path):
+    for row, draft in approved_imagine(report):
+        path = immersion_approval_path(report_path, draft["id"])
+        if not path.is_file():
+            continue
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        if saved["narrationId"] != draft["id"] or saved["originalTextSha256"] != draft["textSha256"]:
+            raise ValueError("Immersion approval no longer matches the source narration.")
+        _, _, text = immersion_candidate(row, draft, saved["opening"])
+        if text_sha256(text) != saved["proposedTextSha256"]:
+            raise ValueError("Immersion approval no longer matches the proposed correction.")
+        draft.update(text=text, textSha256=saved["proposedTextSha256"])
+        draft["validation"] = {**draft["validation"], "status": "human_approved",
+                               "notes": "Opening approved through Imagine immersion review."}
+    return report
 
 
 def main(args, report_path: Path):
     report = json.loads(report_path.read_text(encoding="utf-8"))
     if (report.get("mode"), report.get("provider")) != ("live", "gemini"):
         raise ValueError("Use a live Gemini corridor report.")
-    if args.command == "reassess":
+    if args.command.startswith("immersion-"):
+        apply_recovery(report, report_path.parent)
+        if args.command == "immersion-preview":
+            result = immersion_preview(report, report_path, args.narration_id, args.opening)
+        else:
+            result = approve_immersion(report, report_path, args.narration_id, args.opening, args.expect_text_sha256)
+    elif args.command == "reassess":
         result = reassess(report)
     elif args.command == "recovery-preview":
         result = recovery_preview(report, report_path.parent, load_config(), args.narration_id, args.opening)

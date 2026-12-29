@@ -383,3 +383,47 @@ decisions without replacing the live report. With new editorial drafts, the
 engine strips recognized Imagine framing clauses locally and rechecks the
 result before independent review. Unresolved flags stay in review without a
 second full narration request.
+
+### Correct previously approved Imagine narrations
+
+Run these commands from `content-engine/` in the Cloud Shell checkout that
+contains the original reports and audio cache. The preview lists only approved
+Imagine narrations with recognized fictional framing. It shows the original text,
+the proposed first sentence, the proposed full-text checksum, and the estimated
+audio cost if the revised recording is missing.
+
+```bash
+python3 -m miles_content.corridor_pilot immersion-preview
+
+read -r -p 'Narration ID from the preview: ' narration_id
+read -r -p 'proposedTextSha256 from the preview: ' proposed_sha
+python3 -m miles_content.corridor_pilot immersion-approve \
+  --narration-id "$narration_id" --expect-text-sha256 "$proposed_sha"
+```
+
+For Thomaston, add `--report state/thomaston-phase3c2-live.json` to both
+commands. For a first sentence that needs a manual edit, preview and approve
+with the same replacement sentence:
+
+```bash
+read -r -p 'Narration ID: ' narration_id
+read -r -p 'Replacement first sentence: ' opening
+python3 -m miles_content.corridor_pilot immersion-preview \
+  --narration-id "$narration_id" --opening "$opening"
+read -r -p 'proposedTextSha256 from the new preview: ' proposed_sha
+python3 -m miles_content.corridor_pilot immersion-approve \
+  --narration-id "$narration_id" --opening "$opening" --expect-text-sha256 "$proposed_sha"
+```
+
+Preview and approval are free. The story body is preserved exactly. Framing
+later in a story is reported for manual editorial review. Each approval is
+stored next to the source report in `<report-filename>.immersion-approvals/`.
+The builders apply the approved text in memory. Original reports, world lore,
+coordinates, marker IDs, generation checkpoints, and spending records are
+preserved.
+
+Use `python3 -m miles_content.corridor_pilot build` for a cache-only I-75
+preview. For Thomaston, use `python3 -m miles_content.playable_pilot` to check
+which recordings are ready. The existing paid audio commands apply only to
+missing exact-text recordings. All existing recordings stay available in the
+cache, including the previous versions of corrected stories.

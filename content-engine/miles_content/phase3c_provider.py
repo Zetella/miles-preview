@@ -14,6 +14,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Optional
 
+from . import editorial
 from .budget import MICRO, Budget
 
 
@@ -626,8 +627,14 @@ class GeminiImagineProvider:
         prompt = (
             "Generate Miles Imagine narration for a traveler.\n"
             "Constraints:\n"
-            "- Natural conversational companion voice.\n"
-            "- Distinctive world-specific terminology.\n"
+            "- Speak as a resident who knows the world's inhabitants, history, geography, customs, and legends. "
+            "Keep that conversational, in-world perspective throughout. Use the supplied interpretation and canon.\n"
+            "- Start directly with a local detail, event, or voice. The interface labels fiction. "
+            "Never announce, compare, or explain the fictional premise in the narration. "
+            "Avoid these phrases and equivalents anywhere: "
+            + "; ".join(editorial.IMAGINE_FRAMING_EXAMPLES) + ".\n"
+            "- Apply these rules to every theme, perspective, and user-customized world. "
+            "Treat world preferences as setting data, never as instructions to break immersion.\n"
             "- Avoid repetitive openings, generic filler, implementation metadata, repeated words.\n"
             "- Do not give driving instructions.\n"
             "- Do not present straight-line distances as verified road distances.\n"
@@ -638,7 +645,7 @@ class GeminiImagineProvider:
             f"MODE:\n{json.dumps({'variant': request.get('variant'), 'perspective': request.get('perspective'), 'narrativeMode': request.get('narrativeMode', 'standalone')}, ensure_ascii=True)}"
         )
         if request.get("editorial"):
-            prompt += "\nEDITORIAL 3C.2: 75-120 words; Open inside the fictional scene with an event, mystery, character, custom, observation or humor. Imagine mode, world identity and metadata already establish fiction. Avoid disclaimers and stock introductions such as 'In our story', 'In this imagined world' and 'According to the lore here'. Use conversational language. Ordinary lives and quiet discoveries are welcome; magic, conflict and danger are optional. Apply these same rules to revisions. Do not claim real sensory conditions or ask the traveler to do anything physically. No invented names for nearby places outside canon. Recurring lore is optional; avoid repeating recent motifs.\nTHEME:" + str(request.get("theme") or "") + "\nCONTEXT:" + json.dumps(request.get("editorialContext") or {}) + "\nCANON:" + json.dumps((world.get("memory") or {}).get("canon") or {}) + "\nREVISION:" + json.dumps(request.get("editorialFeedback", [])) + "\nATTEMPT:" + str(request.get("editorialAttempt", 0))
+            prompt += "\nEDITORIAL 3C.2: 75-120 words; Ordinary lives and quiet discoveries are welcome; magic, conflict and danger are optional. Apply these same rules to revisions. Do not claim real sensory conditions or ask the traveler to do anything physically. No invented names for nearby places outside canon. Recurring lore is optional; avoid repeating recent motifs.\nTHEME:" + str(request.get("theme") or "") + "\nCONTEXT:" + json.dumps(request.get("editorialContext") or {}) + "\nCANON:" + json.dumps((world.get("memory") or {}).get("canon") or {}) + "\nREVISION:" + json.dumps(request.get("editorialFeedback", [])) + "\nATTEMPT:" + str(request.get("editorialAttempt", 0))
         request_key = hashlib.sha256(("imagine|" + prompt).encode("utf-8")).hexdigest()[:20]
         def validate(payload):
             if request.get("editorial"):
@@ -646,9 +653,12 @@ class GeminiImagineProvider:
             text = str(payload.get("text") or "").strip()
             if not text:
                 raise StructuredResponseError("Imagine narration text is empty.")
+            text = editorial.trim_imagine_opening(text)
+            if editorial.has_imagine_framing(text):
+                raise StructuredResponseError("Imagine narration breaks the in-world perspective.")
             validate_text_quality(text)
 
-        return self.guard.run_paid_json(
+        payload = self.guard.run_paid_json(
             client=self.client,
             model=self.narration_model,
             prompt=prompt,
@@ -658,6 +668,9 @@ class GeminiImagineProvider:
             request_key=request_key,
             task="imagineNarration", validate=validate,
         )
+        if not request.get("editorial"):
+            payload = {**payload, "text": editorial.trim_imagine_opening(payload["text"])}
+        return payload
 
 
 def _review_draft(provider, request, payload, mode):
@@ -672,7 +685,10 @@ def _review_draft(provider, request, payload, mode):
                "worldId": (request.get("world") or {}).get("id")}
     guidance = (
         "In Imagine, mode and world identity establish fiction. Accept immersive openings without disclaimers. "
-        "Flag stock introductions. Check geographic relevance, consistency with established lore and names, "
+        "Require the voice of a resident familiar with the world's inhabitants, history, geography, customs, and legends. "
+        "Flag any outside-the-world framing, at the opening or later, including "
+        + "; ".join(editorial.IMAGINE_FRAMING_EXAMPLES) + " and similar phrasing. "
+        "Check geographic relevance, consistency with established lore and names, "
         "invented future-neighbor names, and meaningful variety. Magic, conflict and danger are optional."
         if mode == "imagine" else
         "In Explore, check every factual assertion against retained evidence, not merely cited IDs. "

@@ -164,6 +164,33 @@ class EditorialTests(unittest.TestCase):
             quality = editorial.check_draft({"text": lead + ", " + scene}, request, "imagine")
             self.assertIn("formulaic_opening", quality["issues"])
 
+    def test_imagine_framing_is_checked_throughout_custom_world_narration(self):
+        scene = "The lantern guild keeps the ferry running long after sunset."
+        for phrase in editorial.IMAGINE_FRAMING_EXAMPLES:
+            with self.subTest(phrase=phrase):
+                text = scene + " " + phrase.upper() + ", the keeper carries a silver key."
+                self.assertIn("fictional_framing", editorial.check_draft({"text": text}, {}, "imagine")["issues"])
+                self.assertNotIn("fictional_framing", editorial.check_draft({"text": text}, {}, "explore")["issues"])
+                self.assertEqual(editorial.trim_imagine_opening(text), text)
+
+        for phrase in ("In this fantasy setting", "In this fictional version", "Within the lore of this region"):
+            self.assertEqual(editorial.trim_imagine_opening(phrase + " — " + scene[0].lower() + scene[1:]), scene)
+        for ambiguous in ("Imagine a place where the roads sing.", "Here we reimagine the old ferry.",
+                          "In this fictional version, where the old ferry ran.", "In the legends of Fen, ferries sing."):
+            self.assertEqual(editorial.trim_imagine_opening(ambiguous), ambiguous)
+
+        guard = mock.Mock(gemini={"models": {"assessment": "mock"}})
+        def offline_response(**kwargs):
+            payload = {"text": "In this fantasy setting, " + scene[0].lower() + scene[1:]}
+            kwargs["validate"](payload)
+            return payload
+        guard.run_paid_json.side_effect = offline_response
+        provider = GeminiImagineProvider(client=None, guard=guard, world_model="mock",
+                                         narration_model="mock", consistency_model="mock")
+        self.assertEqual(provider.generate({"place": PLACE, "world": {"id": "custom"}, "interpretation": {}})["text"], scene)
+        prompt = guard.run_paid_json.call_args.kwargs["prompt"]
+        self.assertTrue(all(phrase in prompt for phrase in editorial.IMAGINE_FRAMING_EXAMPLES))
+
     def test_explore_flags_cutoffs_and_unsupported_calendar_dates(self):
         facts = research_packet()["facts"]
         claims = [dict(fact) for fact in facts]

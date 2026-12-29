@@ -153,24 +153,45 @@ def check_draft(payload, request, mode):
     elif re.match(r"^\W*(?:in our story|in this (?:imagined|imaginary|fictional) world|"
                   r"imagine a place|according to the lore here)\b", lower):
         issues.append("formulaic_opening")
+    if mode == "imagine" and has_imagine_framing(text):
+        issues.append("fictional_framing")
     issues = list(dict.fromkeys(issues))
     return {"score": max(0, 100 - 20*len(issues)), "issues": issues, "wordCount": len(tokens),
             "accepted": not issues, "reusedPhrases": reused}
 
 
+IMAGINE_FRAMING_EXAMPLES = (
+    "In this imagined world", "In our story", "In this fantasy setting",
+    "In this fictional version", "Here we reimagine", "Imagine a place",
+)
+_IMAGINE_ASIDE = (
+    r"in this (?:imagined|imaginary|fictional|fantasy) (?:world|setting|version)"
+    r"|in our (?:story|imagined world)|in this (?:story|tale)"
+    r"|according to the lore here|within the lore of this region"
+)
+_IMAGINE_FRAMING = re.compile(
+    rf"\b(?:{_IMAGINE_ASIDE}|here we reimagine|imagine a place)\b", re.IGNORECASE,
+)
 _IMAGINE_WRAPPER = re.compile(
-    r"^(?:in our story|in this (?:imagined|imaginary|fictional) world|according to the lore here),\s+",
+    rf"^(\s*)(?:{_IMAGINE_ASIDE})[ \t]*(?:,|:|[—–])[ \t]+(?=\w)",
     re.IGNORECASE,
 )
 
 
+def has_imagine_framing(text):
+    return bool(_IMAGINE_FRAMING.search(re.sub(r"\s+", " ", text)))
+
+
 def trim_imagine_opening(text):
-    """Remove a known framing clause without rewriting the scene."""
+    """Remove a detachable opening aside, retaining the rest of the scene."""
     match = _IMAGINE_WRAPPER.match(text)
     if not match:
         return text
     scene = text[match.end():]
-    return scene[:1].upper() + scene[1:]
+    # An introduction such as "In this fictional version, where ..." needs an editor.
+    if re.match(r"(?i)(?:where|when|which|who|whose|while|because|if|as if|and|or|but)\b", scene):
+        return text
+    return match[1] + scene[:1].upper() + scene[1:]
 
 
 def generate_reviewed(provider, request, mode, config):
@@ -179,9 +200,10 @@ def generate_reviewed(provider, request, mode, config):
     quality = check_draft(payload, request, mode)
     history = []
     if (mode == "imagine" and (config.get("editorial") or {}).get("maxRevisions", 1)
-            and set(quality["issues"]) in ({"formulaic_opening"}, {"formulaic_opening", "repeated_opening"})):
+            and "fictional_framing" in quality["issues"]
+            and set(quality["issues"]) <= {"fictional_framing", "formulaic_opening", "repeated_opening"}):
         revised = trim_imagine_opening(payload["text"])
-        if revised != payload["text"]:
+        if revised != payload["text"] and not has_imagine_framing(revised):
             history.append(quality)
             payload = {**payload, "text": revised}
             quality = check_draft(payload, request, mode)
