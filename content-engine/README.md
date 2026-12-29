@@ -1,4 +1,4 @@
-# Miles Content Engine (through Phase 3A)
+# Miles Content Engine (through Phase 3A.1)
 
 Offline tooling for the central content schema, legacy import/export, budget ledger and job tracking.
 See `../docs/content-engine/` for architecture, roadmap and open issues.
@@ -19,13 +19,17 @@ library file in `state/` with `publication.status=draft` and `validation.status=
 Scoring separates **source reliability** from **storytelling potential**, and each candidate
 includes human-readable scoring explanations and rejection reasons.
 
-Phase 3A adds automated qualification, factual research caching, draft narration generation,
-claim validation, and review-queue routing:
+Phase 3A.1 adds batch AI-assisted qualification refinement, deeper research attempts for
+promising insufficient-evidence candidates, explicit skip/defer accounting, and structured
+assessment reporting:
 
     python3 -m miles_content phase3a --discovery-report state/thomaston-discovery.json --out state/thomaston-phase3a.json
 
 `phase3a` keeps outputs in draft state, validates narration claims against retained research evidence,
-flags unsupported/conflicting content, and separates Explore vs Imagine qualification outcomes.
+flags unsupported/conflicting content, separates Explore vs Imagine qualification outcomes, and reports:
+- research retrieval status vs evidence sufficiency
+- assessment method, confidence, uncertainties, and storytelling angles
+- skipped/deferred candidates with reasons (for example `max_places_limit`)
 
 ## Google Cloud Shell quick start (exact commands)
 

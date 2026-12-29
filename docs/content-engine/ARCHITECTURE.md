@@ -126,7 +126,7 @@ Runtime state (`content-engine/state/`) is git-ignored.
 - The report distinguishes **source failure** from **successful zero-result searches** per source (`bySource.<source>.status` = `failed|ok`) and marks target/report coverage status as incomplete when any source fails.
 - Default behavior is dry-run reporting only; `--apply` writes an unpublished draft library file in `state/`, and refuses to apply if any source failed unless explicitly overridden with `--allow-partial-sources`.
 
-## 11. Qualification, factual research, and narration drafts (Phase 3A)
+## 11. Qualification, factual research, and narration drafts (Phase 3A / 3A.1)
 
 - `python3 -m miles_content phase3a ...` processes proposed discovery places through:
   - **story qualification** (`accepted|rejected|needs_review`) with independent **Explore** and **Imagine** outcomes,
@@ -146,3 +146,9 @@ Runtime state (`content-engine/state/`) is git-ignored.
 - Duplicate work is prevented with job dedupe keys:
   - research: `research:<placeId>:<cacheKey>`
   - narration generation: `generation:<provider>:<placeId>:<duration>:<digest>`
+- Phase 3A.1 adds:
+  - a provider-independent **batch story assessment** layer (`StoryAssessmentProvider`) with structured outputs and assessment caching (`state/assessment-cache`),
+  - explicit split between **source retrieval status** and **evidence sufficiency status**,
+  - targeted **deep research retry** for promising but insufficient-evidence candidates,
+  - independent **Imagine suitability** scoring based on geographic/worldbuilding affordances,
+  - explicit reporting of **skipped** and **deferred** candidates and reasons.

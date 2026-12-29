@@ -15,6 +15,10 @@
 12. **Research evidence is cached and attributable.** Every retained fact keeps source references with license/attribution, and folklore is explicitly labeled apart from documented history.
 13. **Narration generation is provider-independent and draft-first.** Default generation uses a mock provider and never initiates paid calls when safety forbids them.
 14. **Uncertain facts route to review, not publication.** Conflicting evidence, insufficient evidence, unsupported claims, and unlabeled folklore are flagged to the review queue.
+15. **Story assessment is AI-assisted but constrained.** Deterministic filters run first; a structured provider-independent batch assessment then evaluates storytelling quality using retained evidence and geographic context.
+16. **Research success and evidence sufficiency are separate dimensions.** Successful source retrieval can still produce insufficient factual evidence.
+17. **Imagine suitability is independent of factual depth.** Geographic and worldbuilding potential can justify Imagine eligibility even when Explore factual narration is rejected.
+18. **Skipped/deferred reporting is explicit.** Phase runs must report all unprocessed candidates with a reason (for example max-place cap or deterministic low-story prefilter).
 
 ## Unresolved architectural issues (resolve before Phase 2/3)
 1. **Array-index coupling in `index.html`.** Marker photos (`credits.tsv`), embedded recordings (`recordings[p.i+1]`) and route stops use `D.sites` indexes. Inserting or reordering sites would break them; new sites must be appended until Phase 3 removes the coupling.
