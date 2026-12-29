@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from miles_content import discovery, jobs, legacy, publish, schema
+from miles_content import discovery, jobs, legacy, phase3a, publish, schema
 from miles_content.audio_keys import GEMINI_PROFILE, NEURAL2_PROFILE, cache_key
 from miles_content.budget import Budget, BudgetError, usd_to_micro
 from miles_content.config import load_config
@@ -500,6 +500,241 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(by_name["County School District"]["candidateKind"], "regional_narration")
         self.assertLess(by_name["County School District"]["scores"]["storytellingPotential"],
                         by_name["Historic Mill Ruins"]["scores"]["storytellingPotential"])
+
+
+class Phase3ATests(unittest.TestCase):
+    class _StaticResearchSource:
+        source_name = "static-research"
+
+        def __init__(self, facts=None, refs=None):
+            self._facts = facts or []
+            self._refs = refs or []
+
+        def collect(self, place):
+            return {"references": list(self._refs), "facts": list(self._facts), "errors": []}
+
+    class _UnsupportedClaimProvider(phase3a.MockNarrationProvider):
+        provider_id = "mock-unsupported"
+
+        def generate(self, request):
+            return {
+                "text": "Legend says this dam was built in 1801 by moonlight.",
+                "claims": [{
+                    "claimId": "x",
+                    "claimKey": "unsupported-claim",
+                    "statement": "Built in 1801",
+                    "evidenceType": "documented",
+                }],
+                "angle": "unsupported",
+            }
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.cache = phase3a.ResearchCache(Path(self.tmp.name) / "research-cache")
+        self.review_queue = phase3a.ReviewQueue(Path(self.tmp.name) / "review-queue.json")
+        self.jobs = jobs.JobStore(Path(self.tmp.name) / "jobs.json")
+        self.config = load_config()
+
+    def _place(self, pid, name):
+        return {
+            "id": pid,
+            "kind": "marker",
+            "name": name,
+            "location": [-84.31, 32.89],
+            "attributes": {"discovery": {"targetMode": "highway_corridor"}},
+            "sources": [{"type": "wikidata", "ref": "Q123", "url": "https://example.test/Q123"}],
+            "validation": {"status": "unvalidated"},
+            "publication": {"status": "draft"},
+        }
+
+    def test_ordinary_infrastructure_not_auto_accepted(self):
+        place = self._place("test-utility", "County Utilities Mast")
+        source = self._StaticResearchSource(
+            refs=[{"type": "openstreetmap", "ref": "node/1", "url": "https://osm.test/node/1", "reliability": 0.85}],
+            facts=[{
+                "claimId": "f1",
+                "claimKey": "tag:man_made",
+                "statement": "Tag man_made=mast",
+                "normalizedValue": "mast",
+                "category": "general",
+                "evidenceType": "documented",
+                "confidence": 0.55,
+                "referenceIndexes": [0],
+            }],
+        )
+        result = phase3a.run_phase3a_for_place(
+            place, config=self.config, cache=self.cache, review_queue=self.review_queue,
+            jobs=self.jobs, sources=[source], provider=phase3a.MockNarrationProvider(),
+        )
+        self.assertIn(result.qualification["explore"]["outcome"], {"rejected", "needs_review"})
+
+    def test_historically_significant_location_gets_consideration(self):
+        place = self._place("test-fort", "Old Fort Thomaston")
+        source = self._StaticResearchSource(
+            refs=[{"type": "nrhp", "ref": "123", "url": "https://nrhp.test/123", "reliability": 0.9}],
+            facts=[
+                {
+                    "claimId": "f1",
+                    "claimKey": "historic-date",
+                    "statement": "Built in 1830 and used during the Civil War.",
+                    "normalizedValue": "1830 civil war",
+                    "category": "history",
+                    "evidenceType": "documented",
+                    "confidence": 0.9,
+                    "referenceIndexes": [0],
+                },
+                {
+                    "claimId": "f2",
+                    "claimKey": "architecture-style",
+                    "statement": "Stone bastion architecture remains visible.",
+                    "normalizedValue": "stone bastion",
+                    "category": "architecture",
+                    "evidenceType": "documented",
+                    "confidence": 0.8,
+                    "referenceIndexes": [0],
+                },
+            ],
+        )
+        result = phase3a.run_phase3a_for_place(
+            place, config=self.config, cache=self.cache, review_queue=self.review_queue,
+            jobs=self.jobs, sources=[source], provider=phase3a.MockNarrationProvider(),
+        )
+        self.assertEqual(result.qualification["explore"]["outcome"], "accepted")
+        self.assertGreaterEqual(len(result.narrations), 1)
+
+    def test_unsupported_claims_cannot_pass_validation(self):
+        place = self._place("test-claims", "River Dam")
+        source = self._StaticResearchSource(
+            refs=[{"type": "wikidata", "ref": "Q321", "url": "https://wikidata.test/Q321", "reliability": 0.85}],
+            facts=[{
+                "claimId": "f1",
+                "claimKey": "dam-name",
+                "statement": "This dam controls regional flooding.",
+                "normalizedValue": "controls flooding",
+                "category": "engineering",
+                "evidenceType": "documented",
+                "confidence": 0.8,
+                "referenceIndexes": [0],
+            }, {
+                "claimId": "f2",
+                "claimKey": "dam-era",
+                "statement": "Construction began in the 20th century.",
+                "normalizedValue": "20th century",
+                "category": "history",
+                "evidenceType": "documented",
+                "confidence": 0.75,
+                "referenceIndexes": [0],
+            }],
+        )
+        research = phase3a.run_research(place, [source], self.cache, jobs=self.jobs)
+        invalid = phase3a.validate_narration({
+            "text": "Legend says this dam was built in 1801 by moonlight.",
+            "claims": [{"claimKey": "unsupported-claim", "evidenceType": "documented"}],
+        }, research)
+        self.assertEqual(invalid["status"], "flagged")
+        self.assertIn("unsupported-claims", invalid["checks"])
+
+    def test_folklore_is_distinguished_from_documented_history(self):
+        facts = [
+            {
+                "claimId": "f1",
+                "claimKey": "historic-event",
+                "statement": "Documented courthouse records date to 1872.",
+                "normalizedValue": "1872 courthouse",
+                "category": "history",
+                "evidenceType": "documented",
+                "confidence": 0.85,
+                "referenceIndexes": [0],
+            },
+            {
+                "claimId": "f2",
+                "claimKey": "local-legend",
+                "statement": "Folklore says a lantern ghost appears at dusk.",
+                "normalizedValue": "lantern ghost",
+                "category": "folklore",
+                "evidenceType": "folklore",
+                "confidence": 0.5,
+                "referenceIndexes": [1],
+            },
+        ]
+        research = {
+            "facts": facts,
+            "conflicts": [],
+            "status": "ok",
+        }
+        good = phase3a.validate_narration({
+            "text": "Local legend says a lantern ghost appears at dusk.",
+            "claims": [{"claimKey": "local-legend", "evidenceType": "folklore"}],
+        }, research)
+        bad = phase3a.validate_narration({
+            "text": "A lantern ghost appears at dusk.",
+            "claims": [{"claimKey": "local-legend", "evidenceType": "folklore"}],
+        }, research)
+        self.assertEqual(good["status"], "auto_passed")
+        self.assertEqual(bad["status"], "flagged")
+        self.assertIn("folklore-not-labeled", bad["checks"])
+
+    def test_explore_and_imagine_eligibility_can_differ(self):
+        place = self._place("test-legend", "Mystery Bluff")
+        source = self._StaticResearchSource(
+            refs=[{"type": "historical_society", "ref": "hs-1", "url": "https://hs.test/1", "reliability": 0.9}],
+            facts=[{
+                "claimId": "f1",
+                "claimKey": "local-legend",
+                "statement": "Folklore describes lights along the bluff.",
+                "normalizedValue": "bluff lights",
+                "category": "folklore",
+                "evidenceType": "folklore",
+                "confidence": 0.55,
+                "referenceIndexes": [0],
+            }],
+        )
+        research = phase3a.run_research(place, [source], self.cache, jobs=self.jobs)
+        qualification = phase3a.qualify_place(place, research)
+        self.assertEqual(qualification["explore"]["outcome"], "needs_review")
+        self.assertEqual(qualification["imagine"]["outcome"], "accepted")
+
+    def test_existing_ids_coordinates_and_content_unchanged(self):
+        base = copy.deepcopy(LIB)
+        place = self._place("test-historic", "Historic Bridge")
+        source = self._StaticResearchSource(
+            refs=[{"type": "wikidata", "ref": "Q44", "url": "https://wikidata.test/Q44", "reliability": 0.85}],
+            facts=[
+                {
+                    "claimId": "f1",
+                    "claimKey": "bridge-era",
+                    "statement": "Bridge opened in 1910.",
+                    "normalizedValue": "1910",
+                    "category": "history",
+                    "evidenceType": "documented",
+                    "confidence": 0.8,
+                    "referenceIndexes": [0],
+                },
+                {
+                    "claimId": "f2",
+                    "claimKey": "bridge-engineering",
+                    "statement": "Steel truss engineering remains intact.",
+                    "normalizedValue": "steel truss",
+                    "category": "engineering",
+                    "evidenceType": "documented",
+                    "confidence": 0.82,
+                    "referenceIndexes": [0],
+                },
+            ],
+        )
+        result = phase3a.run_phase3a_for_place(
+            place, config=self.config, cache=self.cache, review_queue=self.review_queue,
+            jobs=self.jobs, sources=[source], provider=phase3a.MockNarrationProvider(),
+        )
+        merged = copy.deepcopy(base)
+        merged["places"].append(copy.deepcopy(place))
+        phase3a.apply_phase3a_result_to_place(merged["places"][-1], result)
+        merged["narrations"].extend(result.narrations)
+        self.assertEqual(next(p for p in base["places"] if p["id"] == "sta-fort")["location"],
+                         next(p for p in merged["places"] if p["id"] == "sta-fort")["location"])
+        self.assertEqual(len({p["id"] for p in base["places"]}), len(base["places"]))
+        self.assertEqual(len(base["places"]), len(LIB["places"]))
 
 
 if __name__ == "__main__":

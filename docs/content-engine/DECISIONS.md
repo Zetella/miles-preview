@@ -11,6 +11,10 @@
 8. **Phase 1 cannot spend.** `allowPaidCalls: true` is refused at config load; the provider is a stub.
 9. **Placeless records allowed for non-markers.** Gates/areas/corridors are derived at runtime today and have no coordinates in the data.
 10. **Demand signals are coarse** (1-degree cells and counts) to avoid collecting travel traces.
+11. **Qualification and research are first-class draft gates.** Discovery proposal acceptance is separate from narrative acceptance; Explore and Imagine outcomes are evaluated independently.
+12. **Research evidence is cached and attributable.** Every retained fact keeps source references with license/attribution, and folklore is explicitly labeled apart from documented history.
+13. **Narration generation is provider-independent and draft-first.** Default generation uses a mock provider and never initiates paid calls when safety forbids them.
+14. **Uncertain facts route to review, not publication.** Conflicting evidence, insufficient evidence, unsupported claims, and unlabeled folklore are flagged to the review queue.
 
 ## Unresolved architectural issues (resolve before Phase 2/3)
 1. **Array-index coupling in `index.html`.** Marker photos (`credits.tsv`), embedded recordings (`recordings[p.i+1]`) and route stops use `D.sites` indexes. Inserting or reordering sites would break them; new sites must be appended until Phase 3 removes the coupling.

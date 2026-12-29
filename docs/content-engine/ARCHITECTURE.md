@@ -1,6 +1,7 @@
 # Miles Content Engine: architecture (Phase 1 foundation)
 
-Status: foundation + Phase 2 discovery pipeline. Nothing here calls paid APIs, deploys infrastructure or changes `index.html`.
+Status: foundation + Phase 2 discovery pipeline + Phase 3A qualification/research/narration drafts.
+Nothing here calls paid APIs, deploys infrastructure or changes `index.html`.
 
 ## 1. What exists today (inspection)
 
@@ -103,6 +104,7 @@ Shards are content-addressed and checksummed in the manifest; unpublished record
 ```
 cd content-engine
 python3 -m miles_content validate | roundtrip | status | plan-audio | discover --config <json> --out <report.json> | publish <dir> | export <dir> | schema
+python3 -m miles_content phase3a --discovery-report <discover-report.json> --out <phase3a-report.json> [--apply]
 python3 -m unittest discover -s tests -t .
 ```
 
@@ -123,3 +125,24 @@ Runtime state (`content-engine/state/`) is git-ignored.
 - Duplicate checks run against existing Miles places (stable ids, source refs, and name+distance matching), preserving existing ids/coordinates/progress.
 - The report distinguishes **source failure** from **successful zero-result searches** per source (`bySource.<source>.status` = `failed|ok`) and marks target/report coverage status as incomplete when any source fails.
 - Default behavior is dry-run reporting only; `--apply` writes an unpublished draft library file in `state/`, and refuses to apply if any source failed unless explicitly overridden with `--allow-partial-sources`.
+
+## 11. Qualification, factual research, and narration drafts (Phase 3A)
+
+- `python3 -m miles_content phase3a ...` processes proposed discovery places through:
+  - **story qualification** (`accepted|rejected|needs_review`) with independent **Explore** and **Imagine** outcomes,
+  - **factual research aggregation** with cached source pulls in `state/research-cache`,
+  - **draft narration generation** through a provider interface (`NarrationProvider`) using a mock provider by default,
+  - **claim validation** against retained research facts and conflict checks,
+  - **review queue routing** to `state/review-queue.json` for uncertain/unsupported/conflicting content.
+- Qualification is not a pure geography-class lookup. It weighs documented evidence and storytelling signals
+  (history, architecture, science/geography, culture, engineering, unusual traits, traveler relevance).
+- Research keeps references, attribution, and license details per source and marks evidence type
+  (`documented` vs `folklore`) so folklore can be narrated without being presented as documented fact.
+- Narration draft variants support `short`, `standard`, and `extended` duration profiles.
+  Generation plan defaults to one strong `standard` draft and adds other lengths only for justified cases
+  (popularity/repeat-journey/preference).
+- Draft narrations stay `publication.status=draft`; validation status becomes `auto_passed` only when all claims
+  are supported and evidence is not conflicting/insufficient.
+- Duplicate work is prevented with job dedupe keys:
+  - research: `research:<placeId>:<cacheKey>`
+  - narration generation: `generation:<provider>:<placeId>:<duration>:<digest>`
