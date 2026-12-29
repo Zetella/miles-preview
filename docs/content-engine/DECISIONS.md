@@ -1,0 +1,27 @@
+# Architecture decisions and open issues
+
+## Decisions
+1. **Static published content, no server for reads.** Matches the existing GCS index pattern; cheap, cacheable, no rebuild.
+2. **Python, standard library only.** Matches `premium/*.py`; no new dependencies.
+3. **Schema defined in code, JSON Schema generated.** One source of truth; a test prevents drift.
+4. **Existing keys are the permanent ids.** Saved progress is keyed by them.
+5. **Cache key = existing filename hash.** No re-spend on existing audio; no file renames.
+6. **Reserve-then-spend ledger with a file lock.** App-enforced, not alert-only. Integer micro-USD.
+7. **Legacy content imports as approved/published.** It already ships; new content must earn validation.
+8. **Phase 1 cannot spend.** `allowPaidCalls: true` is refused at config load; the provider is a stub.
+9. **Placeless records allowed for non-markers.** Gates/areas/corridors are derived at runtime today and have no coordinates in the data.
+10. **Demand signals are coarse** (1-degree cells and counts) to avoid collecting travel traces.
+
+## Unresolved architectural issues (resolve before Phase 2/3)
+1. **Array-index coupling in `index.html`.** Marker photos (`credits.tsv`), embedded recordings (`recordings[p.i+1]`) and route stops use `D.sites` indexes. Inserting or reordering sites would break them; new sites must be appended until Phase 3 removes the coupling.
+2. **Content embedded in code.** Editorial `story()` calls, the Glasswater Imagine pack, `fantasyRegion` templates and `D.facts`/`D.ambient` live in JS and are not yet imported. Imagine and Create have no library records yet.
+3. **Audio is matched by exact text.** Any edit orphans audio. Needs a revision policy (new narration revision; regenerate only on material change).
+4. **Duplicate slots.** Four `(place, edition, depth)` slots hold two different texts; imported with `~1` ordinals. A canonical text must be chosen.
+5. **Browser narration fallback is still on in the app** (`speakBrowser`). The requirement says off by default; it needs a user-visible setting and a decision for users without cloud audio.
+6. **The cloud audio index (`gs://miles-audio-90aeff5c/explore/index.json`) was not read** (no network calls this phase), so its contents are not in the library. `plan-audio` figures are upper bounds and could re-queue audio already in the bucket. Import it read-only in Phase 2 before any real planning.
+7. **Pricing is assumed.** Gemini and input-token rates are copied from existing scripts; verify before Phase 4.
+8. **Single-writer assumption.** Ledger and job store use a local file lock; a hosted worker needs a transactional store with the same reserve semantics.
+9. **Dashboard operator authentication and hosting** are undecided.
+10. **Runtime markers** (`wiki-*`, `area-*`) are built in the browser from live Wikipedia queries. Whether the engine precomputes them, and how they are deduplicated against curated places (today by name + 50 m), needs design.
+11. **Licences.** Wikipedia text is CC BY-SA and photos carry attribution; narration derived from such sources must keep `sources[]` attribution once the engine ingests them.
+12. **No `highway` routes in the catalog.** Imported routes are `local` or `walking`; highway behaviour currently comes from `gate-*` records and runtime road data.
