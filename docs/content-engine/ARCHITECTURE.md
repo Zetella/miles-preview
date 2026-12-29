@@ -1,6 +1,6 @@
 # Miles Content Engine: architecture (Phase 1 foundation)
 
-Status: foundation + Phase 2 discovery pipeline + Phase 3A qualification/research + Phase 3B worldbuilding imagine drafts.
+Status: foundation + Phase 2 discovery pipeline + Phase 3A qualification/research + Phase 3B worldbuilding + Phase 3C optional live Gemini provider integration.
 Nothing here calls paid APIs, deploys infrastructure or changes `index.html`.
 
 ## 1. What exists today (inspection)
@@ -174,3 +174,32 @@ Runtime state (`content-engine/state/`) is git-ignored.
 - Review reporting distinguishes `accepted`, `rejected`, `deferred_for_automatic_reassessment`,
   and `requires_manual_review`, resolving the prior ambiguity where `needs_review` outcomes could appear
   with zero manual-review count.
+
+## 13. Real AI provider integration (Phase 3C)
+
+- Provider-independent interfaces remain intact; mock providers stay default for offline testing.
+- Optional paid provider adapters live in `miles_content/phase3c_provider.py`:
+  - `GeminiStoryAssessmentProvider`
+  - `GeminiExploreNarrationProvider`
+  - `GeminiImagineProvider` (worldbuilding, naming, consistency, narration)
+- Paid calls are blocked unless both config and runtime authorization are present:
+  - `engine.config.json` -> `safety.allowPaidCalls=true`
+  - CLI flag `--authorize-paid-generation`
+- Every paid request reserves budget before call and commits/release after completion (`GeminiPaidGuard` + existing `Budget` ledger).
+- Structured JSON output is required for all Gemini operations; malformed or schema-incompatible payloads are rejected.
+- Explore factual narration enforces grounded claims against retained research `claimId`/`claimKey`.
+- Phase 3C cache separation:
+  - provider/mode-aware cache keys (`providerId`, `generationMode`)
+  - narration variants include `generationMode` (`mock` vs `live`)
+  - world canon is updated only from `live` namespace memory to avoid promoting mock lore into production canon.
+- Pilot orchestration command:
+  - `phase3c-pilot` previews cost and selects up to 5 Explore + 5 Imagine discoveries from Thomaston Phase 3A.1 report
+  - optional live run uses same selection with strict paid-request caps.
+
+### Official Gemini docs verified for Phase 3C configuration
+
+- Models/capabilities: `https://aistudio.google.com/docs/models`
+- Structured output (JSON schema mode): `https://aistudio.google.com/docs/structured-output`
+- Pricing references:
+  - Developer API: `https://aistudio.google.com/docs/pricing`
+  - Google Cloud model pricing: `https://cloud.google.com/model-garden/pricing`

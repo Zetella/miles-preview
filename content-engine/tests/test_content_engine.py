@@ -8,10 +8,17 @@ from unittest import mock
 
 from miles_content import discovery, jobs, legacy, phase3a, phase3b, publish, schema
 from miles_content.audio_keys import GEMINI_PROFILE, NEURAL2_PROFILE, cache_key
-from miles_content.budget import Budget, BudgetError, usd_to_micro
+from miles_content.budget import Budget, BudgetError, MICRO, usd_to_micro
 from miles_content.config import load_config
 from miles_content.interfaces import AudioPreference, DisabledProvider, PlaceQuery
 from miles_content.library import Library
+from miles_content.phase3c_provider import (
+    GeminiExploreNarrationProvider,
+    GeminiImagineProvider,
+    GeminiPaidGuard,
+    GeminiStoryAssessmentProvider,
+    StructuredResponseError,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 LIB = legacy.import_legacy(ROOT)
@@ -1107,6 +1114,169 @@ class Phase3BTests(unittest.TestCase):
         lib["narrations"].append(out["results"][0]["narrationRecord"])
         self.assertEqual(len([n for n in lib["narrations"] if n.get("experience") == "explore"]), before_explore)
         self.assertEqual(len(lib["places"]), before_places + 1)
+
+
+class Phase3CProviderTests(unittest.TestCase):
+    class _FakeClient:
+        def __init__(self, payloads=None, error=None):
+            self.payloads = list(payloads or [])
+            self.error = error
+
+        def generate_json(self, **kwargs):
+            if self.error is not None:
+                raise self.error
+            if not self.payloads:
+                raise RuntimeError("no payload queued")
+            return self.payloads.pop(0)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.config = load_config()
+        self.config["safety"]["allowPaidCalls"] = True
+        self.config["phase3c"]["strictPilotLimits"]["maxTotalPaidRequests"] = 20
+        self.budget = Budget(Path(self.tmp.name) / "budget.json", self.config)
+
+    def _guard(self, stage="t"):
+        return GeminiPaidGuard(
+            config=self.config,
+            budget=self.budget,
+            authorize_paid_generation=True,
+            stage_name=stage,
+        )
+
+    def test_paid_provider_requires_explicit_authorization(self):
+        guard = GeminiPaidGuard(
+            config=self.config,
+            budget=self.budget,
+            authorize_paid_generation=False,
+            stage_name="x",
+        )
+        provider = GeminiStoryAssessmentProvider(
+            client=self._FakeClient(),
+            guard=guard,
+            model="gemini-2.5-flash",
+        )
+        with self.assertRaises(PermissionError):
+            provider.assess_batch([{
+                "place": {"id": "p1", "name": "X", "attributes": {"discovery": {}}},
+                "research": {"sufficiencyStatus": "ok", "facts": [], "conflicts": []},
+                "researchDepth": {"depth": "thin"},
+            }])
+
+    def test_provider_failure_releases_budget_reservation(self):
+        provider = GeminiStoryAssessmentProvider(
+            client=self._FakeClient(error=RuntimeError("boom")),
+            guard=self._guard("failure"),
+            model="gemini-2.5-flash",
+        )
+        with self.assertRaises(RuntimeError):
+            provider.assess_batch([{
+                "place": {"id": "p1", "name": "X", "attributes": {"discovery": {}}},
+                "research": {"sufficiencyStatus": "ok", "facts": [], "conflicts": []},
+                "researchDepth": {"depth": "thin"},
+            }])
+        self.assertEqual(self.budget.status()["reservedMicroUsd"], 0)
+
+    def test_malformed_explore_response_is_rejected(self):
+        fake_payload = ({
+            "text": "As an AI, here is JSON schema metadata.",
+            "claims": [{"claimId": "f1", "claimKey": "k1", "statement": "x", "evidenceType": "documented"}],
+            "angle": "a",
+        }, type("U", (), {"input_tokens": 10, "output_tokens": 10})())
+        provider = GeminiExploreNarrationProvider(
+            client=self._FakeClient(payloads=[fake_payload]),
+            guard=self._guard("malformed"),
+            model="gemini-2.5-flash",
+        )
+        with self.assertRaises(StructuredResponseError):
+            provider.generate({
+                "place": {"id": "p1", "name": "Place"},
+                "duration": "standard",
+                "selectedFacts": [{"claimId": "f1", "claimKey": "k1", "statement": "ok", "category": "history", "evidenceType": "documented"}],
+            })
+
+    def test_budget_enforcement_blocks_over_cap_requests(self):
+        self.config["budget"]["perJobCapUsd"] = 0.000001
+        provider = GeminiStoryAssessmentProvider(
+            client=self._FakeClient(payloads=[([], type("U", (), {"input_tokens": 1, "output_tokens": 1})())]),
+            guard=GeminiPaidGuard(
+                config=self.config,
+                budget=Budget(Path(self.tmp.name) / "budget-tight.json", self.config),
+                authorize_paid_generation=True,
+                stage_name="tight",
+            ),
+            model="gemini-2.5-pro",
+        )
+        with self.assertRaises(BudgetError):
+            provider.assess_batch([{
+                "place": {"id": "p1", "name": "X", "attributes": {"discovery": {}}},
+                "research": {"sufficiencyStatus": "ok", "facts": [], "conflicts": []},
+                "researchDepth": {"depth": "thin"},
+            }])
+
+    def test_cache_keys_are_isolated_between_mock_and_live(self):
+        place = {"id": "p1", "location": [-84.3, 32.8]}
+        world = {"id": "w1", "version": 1, "config": {}, "bible": {}}
+        a = phase3b.interpretation_cache_key(
+            place=place, world=world, variant="standard", perspective="traveler",
+            provider_id="mock-imagine-narration", generation_mode="mock",
+        )
+        b = phase3b.interpretation_cache_key(
+            place=place, world=world, variant="standard", perspective="traveler",
+            provider_id="gemini-imagine", generation_mode="live",
+        )
+        self.assertNotEqual(a, b)
+
+    def test_imagine_consistency_provider_flags_conflicts(self):
+        interpretation_payload = ({
+            "fictionalPlaceName": "North Bastion",
+            "locationClassification": "ancient stronghold",
+            "historyAndLore": "old story",
+            "importantCharacters": [{"name": "Captain Ilyra", "title": "keeper", "faction": "River Lantern Guild"}],
+            "factionsAndOrganizations": ["River Lantern Guild"],
+            "creatures": ["mist fox"],
+            "magicSystems": ["ley charm"],
+            "technologyLevel": "late iron",
+            "currency": ["silver mark"],
+            "culturalTraditions": ["vigil"],
+            "regionalAffiliations": ["North March"],
+            "pointsOfInterest": ["watchtower"],
+            "storytellingAngles": ["regional tension"],
+            "worldVocabulary": ["moonwater"],
+        }, type("U", (), {"input_tokens": 100, "output_tokens": 120})())
+        consistency_payload = ({
+            "isConsistent": False,
+            "issues": [{"type": "character_faction_conflict", "detail": "Captain Ilyra mismatch"}],
+        }, type("U", (), {"input_tokens": 80, "output_tokens": 40})())
+        narration_payload = ({
+            "text": "Locals call this North Bastion, and the old watch still draws travelers.",
+            "style": "traveler",
+            "variant": "standard",
+        }, type("U", (), {"input_tokens": 90, "output_tokens": 120})())
+        provider = GeminiImagineProvider(
+            client=self._FakeClient(payloads=[interpretation_payload, consistency_payload, narration_payload]),
+            guard=self._guard("imagine"),
+            world_model="gemini-2.5-pro",
+            narration_model="gemini-2.5-flash",
+            consistency_model="gemini-2.5-flash",
+        )
+        world = {"id": "w1", "name": "W", "version": 1, "config": {"vocabulary": []}, "bible": {}, "memory": {"canon": {"characters": {}}}}
+        interpretation = provider.generate_interpretation(world=world, place={"id": "p1", "name": "Place", "location": [-84.3, 32.8]}, nearby=[], narrative_mode="standalone")
+        consistency = provider.assess_consistency(world=world, interpretation=interpretation)
+        self.assertFalse(consistency["isConsistent"])
+        self.assertEqual(consistency["issues"][0]["type"], "character_faction_conflict")
+        narration = provider.generate({
+            "world": world,
+            "place": {"id": "p1", "name": "Place"},
+            "interpretation": interpretation,
+            "variant": "standard",
+            "perspective": "traveler",
+            "narrativeMode": "standalone",
+        })
+        self.assertIn("North Bastion", narration["text"])
+        self.assertGreater(self.budget.status()["spentMicroUsd"], 0)
+        self.assertLess(self.budget.status()["spentMicroUsd"], 1 * MICRO)
 
 
 if __name__ == "__main__":

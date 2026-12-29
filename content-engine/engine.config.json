@@ -19,5 +19,38 @@
     "audioTokensPerSecond": 25,
     "wordsPerMinute": 100,
     "safetyMultiplier": 1.25
+  },
+  "phase3c": {
+    "defaultProvider": "mock",
+    "gemini": {
+      "apiBaseUrl": "https://generativelanguage.googleapis.com/v1beta",
+      "timeoutSeconds": 45,
+      "models": {
+        "assessment": "gemini-2.5-flash",
+        "exploreNarration": "gemini-2.5-flash",
+        "imagineWorldbuilding": "gemini-2.5-pro",
+        "imagineNarration": "gemini-2.5-flash",
+        "worldConsistency": "gemini-2.5-flash"
+      },
+      "pricingByModel": {
+        "default": {
+          "inputUsdPerMillionTokens": 1.5,
+          "outputUsdPerMillionTokens": 7.5
+        },
+        "gemini-2.5-flash": {
+          "inputUsdPerMillionTokens": 1.5,
+          "outputUsdPerMillionTokens": 7.5
+        },
+        "gemini-2.5-pro": {
+          "inputUsdPerMillionTokens": 2.5,
+          "outputUsdPerMillionTokens": 15.0
+        }
+      }
+    },
+    "strictPilotLimits": {
+      "maxExploreDiscoveries": 5,
+      "maxImagineDiscoveries": 5,
+      "maxTotalPaidRequests": 120
+    }
   }
 }

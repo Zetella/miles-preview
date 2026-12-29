@@ -1,4 +1,4 @@
-# Miles Content Engine (through Phase 3B)
+# Miles Content Engine (through Phase 3C)
 
 Offline tooling for the central content schema, legacy import/export, budget ledger and job tracking.
 See `../docs/content-engine/` for architecture, roadmap and open issues.
@@ -7,7 +7,9 @@ See `../docs/content-engine/` for architecture, roadmap and open issues.
     python3 -m miles_content roundtrip
     python3 -m unittest discover -s tests -t .
 
-No command makes paid API calls. `discover` and `phase3a` perform read-only requests to public data APIs by default.
+Default behavior is mock/offline and makes no paid API calls. Live paid Gemini generation is blocked unless both:
+- `safety.allowPaidCalls=true` in `engine.config.json`
+- runtime flag `--authorize-paid-generation`
 
 Phase 2 adds reusable geographic discovery with public datasets (OpenStreetMap, Wikidata, Wikipedia):
 
@@ -41,6 +43,23 @@ world memory and lore in `content-engine/state/worlds/`, and caches fictional in
 and narration drafts by `(placeId, worldId, worldVersion, variant, perspective, world-config digest)`.
 Default world is `glasswater-marches`; additional world archetypes and custom world config/bible
 can be supplied without code changes.
+
+Phase 3C adds optional server-side Gemini integration (provider-independent architecture preserved):
+
+    python3 -m miles_content phase3a --discovery-report state/thomaston-discovery-v2.json --provider gemini --authorize-paid-generation --out state/thomaston-phase3a-live.json
+    python3 -m miles_content phase3b --phase3a-report state/thomaston-phase3a-live.json --discovery-report state/thomaston-discovery-v2.json --provider gemini --authorize-paid-generation --out state/thomaston-phase3b-live.json
+
+Structured-output Gemini responses are required and validated for:
+- Explore storytelling assessment
+- evidence-grounded Explore narration drafts
+- Imagine worldbuilding interpretation and naming
+- world consistency assessment
+- Imagine fantasy narration drafts
+
+Pilot preview and live execution (5 Explore + 5 Imagine from Thomaston reports):
+
+    python3 -m miles_content phase3c-pilot --phase3a-report state/thomaston-phase3a-v2.json --discovery-report state/thomaston-discovery-v2.json --provider gemini --out state/thomaston-phase3c-pilot-preview.json
+    python3 -m miles_content phase3c-pilot --phase3a-report state/thomaston-phase3a-v2.json --discovery-report state/thomaston-discovery-v2.json --provider gemini --run-live --authorize-paid-generation --out state/thomaston-phase3c-pilot-live.json
 
 ## Google Cloud Shell quick start (exact commands)
 
