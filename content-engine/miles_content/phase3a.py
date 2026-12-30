@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Optional, Protocol, Sequence
 
 from . import schema, editorial
-from .story_research import StoryResearchSource, NPSStorySource
+from .story_research import StoryResearchSource, RegionalStorySource, NPSStorySource
 from .publish import atomic_write
 from .jobs import JobStore
 
@@ -862,12 +862,41 @@ class Phase3AResult:
     editorial_research: Optional[dict] = None
 
 
+def coverage_research(place, research, cache, *, deepen=True, jobs=None):
+    """Try short, local or regional angles with traceable evidence."""
+    def story_facts(packet):
+        attribution = r"\b(?:according to (?:local )?(?:legend|folklore)|legend has it|local legend|folk tradition)\b"
+        annotated = [{**f, "evidenceType": "folklore"} if re.search(attribution, f["statement"], re.I) else f
+                     for f in packet.get("facts", [])]
+        return editorial.concrete_facts({**packet, "facts": annotated}, coverage=True)
+
+    facts = story_facts(research)
+    sensitive = editorial.CONSEQUENTIAL_EXPLORE
+    sensitive_place = any(term in place.get("name", "").lower() for term in SENSITIVE_TERMS)
+    if research.get("conflicts") or sensitive_place or sensitive.search(place.get("name", "")):
+        return {**research, "facts": facts, "sufficiencyStatus": "manual_review", "storyScope": "place"}
+    if deepen and sum(f["storyScope"] == "place" and f["evidenceType"] == "documented" for f in facts) < 2:
+        extra = run_research(place, [RegionalStorySource()], cache, jobs=jobs, depth="coverage-regional-v1")
+        research = _merge_research_packets(research, extra)
+        facts = story_facts(research)
+    # Consequential claims need a human check. A separate lower-risk angle may still qualify.
+    safe_facts = [f for f in facts if not sensitive.search(f["statement"])]
+    documented = [f for f in safe_facts if f["evidenceType"] == "documented"]
+    if not documented:
+        status = "manual_review" if len(safe_facts) != len(facts) else "insufficient_evidence"
+    else:
+        status = "ok"
+    scope = "place" if any(f["storyScope"] == "place" for f in documented) else "regional_context"
+    return {**research, "facts": safe_facts, "sufficiencyStatus": status, "storyScope": scope}
+
+
 def run_phase3a_for_place(place: dict, *, config: dict, cache: ResearchCache, review_queue: ReviewQueue,
                           jobs: Optional[JobStore] = None, provider: Optional[NarrationProvider] = None,
                           sources: Optional[Sequence[ResearchSource]] = None, popularity_score: float = 0.0,
                           repeat_journey: bool = False, preferred_duration: Optional[str] = None,
                           assessment_provider: Optional[StoryAssessmentProvider] = None,
-                          assessment_cache: Optional[AssessmentCache] = None, recent_narrations=None) -> Phase3AResult:
+                          assessment_cache: Optional[AssessmentCache] = None, recent_narrations=None,
+                          coverage=False, coverage_packet=None) -> Phase3AResult:
     assessment_provider = assessment_provider or MockStoryAssessmentProvider()
     assessment_cache = assessment_cache or AssessmentCache(cache.directory.parent / "assessment-cache")
     use_editorial = editorial.enabled(config)
@@ -877,8 +906,15 @@ def run_phase3a_for_place(place: dict, *, config: dict, cache: ResearchCache, re
         if use_editorial and os.environ.get("NPS_API_KEY"):
             sources.append(NPSStorySource(os.environ["NPS_API_KEY"]))
     sources = list(sources)
-    research = run_research(place, sources, cache, jobs=jobs, depth=editorial.VERSION if use_editorial else "base")
-    if use_editorial:
+    research = coverage_packet if coverage_packet is not None else run_research(
+        place, sources, cache, jobs=jobs, depth=editorial.VERSION if use_editorial else "base")
+    if coverage and use_editorial:
+        if coverage_packet is None:
+            research = coverage_research(place, research, cache, jobs=jobs)
+        story_facts = research["facts"]
+        research["researchDepth"] = _research_depth(research)
+        deepening = "targeted_regional_research"
+    elif use_editorial:
         story_facts = editorial.concrete_facts(research)
         research = {**research, "facts": story_facts, "sufficiencyStatus":
                     "conflicting_evidence" if research.get("conflicts") else
@@ -887,7 +923,14 @@ def run_phase3a_for_place(place: dict, *, config: dict, cache: ResearchCache, re
         deepening = "bounded_identity_checked_research"
     else:
         research, deepening = maybe_deepen_research(place, research, cache, jobs=jobs)
-    if use_editorial and research["sufficiencyStatus"] != "ok":
+    if coverage and use_editorial:
+        status = research["sufficiencyStatus"]
+        outcome = ("accepted" if status == "ok" else
+                   "needs_review" if status == "manual_review" or research.get("errors") else "rejected")
+        assessment = {"explore": {"outcome": outcome, "score": 0.8 if outcome == "accepted" else 0,
+                                  "confidence": 0.8, "reason": status},
+                      "imagine": {"outcome": "needs_review"}, "method": "coverage-evidence-gate"}
+    elif use_editorial and research["sufficiencyStatus"] != "ok":
         assessment = MockStoryAssessmentProvider().assess_batch([{
             "place": place, "research": research, "researchDepth": research["researchDepth"],
             "geographicSuitabilityImagine": _imagine_geo_suitability(place)}])[0]
@@ -926,6 +969,8 @@ def run_phase3a_for_place(place: dict, *, config: dict, cache: ResearchCache, re
             }
             if use_editorial:
                 request.update(editorial=True, editorialContext=editorial.recent_context(recent_narrations or []))
+                if coverage:
+                    request.update(coverage=True, storyScope=research["storyScope"])
             if jobs is not None:
                 key = hashlib.sha256(json.dumps({
                     "provider": provider.provider_id,
@@ -951,7 +996,8 @@ def run_phase3a_for_place(place: dict, *, config: dict, cache: ResearchCache, re
                 "id": _narration_id(place["id"], duration, generation_mode, len(narrations)),
                 "placeId": place["id"],
                 "experience": "explore",
-                "title": place["name"],
+                "title": ("Regional stories near " + place["name"]
+                          if coverage and research.get("storyScope") == "regional_context" else place["name"]),
                 "text": generated["text"],
                 "textSha256": schema.text_sha256(generated["text"]),
                 "language": "en-US",
@@ -972,6 +1018,8 @@ def run_phase3a_for_place(place: dict, *, config: dict, cache: ResearchCache, re
                 },
                 "publication": {"status": "draft", "revision": None, "publishedAt": None},
             }
+            if coverage:
+                narration["storyScope"] = research["storyScope"]
             if use_editorial:
                 narration["id"] += ":3c2"
                 narration["variant"]["edition"] = editorial.VERSION

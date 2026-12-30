@@ -10,7 +10,7 @@ import math
 import sys
 from pathlib import Path
 
-from . import corridor_editorial, discovery, legacy, playable_pilot as pilot
+from . import corridor_coverage, corridor_editorial, discovery, legacy, playable_pilot as pilot
 from .budget import Budget, BudgetError, estimate_micro_usd
 from .audio_keys import GEMINI_PROFILE
 from .config import load_config
@@ -22,6 +22,7 @@ NAME = "To Orlando · I-75"
 CITY = "Thomaston"
 MAX_PER_MODE = 60
 AUDIO_SCOPE = "4b-i75-audio"
+REGIONAL_AUDIO_SCOPE = "4b-i75-regional-audio"
 AUDIO_BATCH = 10
 MAX_EMBEDDED_BYTES = 85_000_000
 AUDIO_ASSETS = "miles-i75-audio"
@@ -148,9 +149,9 @@ def select_candidates(places, length, experience, cap=MAX_PER_MODE):
         tags = meta.get("tags") or {}
         article = bool(tags.get("wikipedia") or tags.get("wikidataQid") or tags.get("wikidata") or
             any(s.get("type") == "wikipedia" or "wikipedia.org" in (s.get("url") or "") for s in p.get("sources", [])))
-        if experience == "explore":
+        if experience in ("explore", "shared"):
             score += .12*article + (.12 if meta["category"] in {"historic_site", "cultural_attraction", "distinctive_architecture", "civic_landmark"} else 0)
-        else:
+        if experience in ("imagine", "shared"):
             score += .1 if meta["category"] in {"natural_attraction","geographic_feature","historic_site"} else 0
         if tags.get("place") in {"city","town","village"}:
             score += .09
@@ -183,7 +184,9 @@ def select_candidates(places, length, experience, cap=MAX_PER_MODE):
 
 def make_plan(report):
     length = report["corridor"]["distanceMiles"]
-    modes = {m: select_candidates(report["proposedPlaces"], length, m) for m in ("explore","imagine")}
+    places = corridor_coverage.registry(report["proposedPlaces"])
+    shared = select_candidates(list(places.values()), length, "shared")
+    modes = {mode: shared for mode in ("explore", "imagine")}
     rows = {}
     for mode, selected in modes.items():
         for p in selected:
@@ -193,8 +196,7 @@ def make_plan(report):
             # not a factual assessment or publication approval.
             row["assessment"][mode] = {"outcome":"accepted","method":"corridor_candidate_selection",
                 "reason":"Selected for live gated processing; not editorial approval."}
-    # The orchestration uses one list for both modes. Separate explicit orders
-    # let it retain fair per-mode route coverage.
+    # Keep the existing checkpoint format. Eligibility and outcomes remain mode-specific.
     return {"phase":"4b-candidate-plan","corridor":report["corridor"],"results":list(rows.values()),
             "candidateOrder":{m:[p["id"] for p in v] for m,v in modes.items()}}
 
@@ -248,6 +250,26 @@ def generate(folder, route, live=False, batch=5):
 def render_corridor(source, rows, route):
     html = pilot.render(source, rows)
     changes = [
+        ("!!s.pilotStories[P.mode]", "!!s.pilotStories[P.mode]&&!s.pilotStories[P.mode].regional"),
+        ("if(route?.contentPilot){wait=Infinity;txt('maxlabel','Pilot');return;}", ""),
+        ("if(route?.contentPilot){after(false);return false}",
+         "if(route?.contentPilot&&!p.geo&&!p.ambientForge){after(false);return false}"),
+        ("if(pilotRows.some(r=>r.id===p.key)){",
+         """if(pilotRows.some(r=>r.id===p.key)){
+  if(p.regionalLibrary&&!premiumMatches(p).length)return speakBrowser(p,after);"""),
+        ("if(route?.contentPilot)return [];",
+         """if(route?.contentPilot){
+  if(!storyQuietWindow(idx('pace')))return [];
+  if(P.mode===1&&worldCustom())return fantasyExtras();
+  const at=(idx('dir')?L-pos:pos)/mile,experience=P.mode===1?'imagine':'explore';
+  const nearby=pilotRows.filter(r=>r.experience===experience&&r.regional&&!seen.has(r.id)&&!skipStory(r.id)
+   &&(r.regionalLibrary?at>=r.startMile&&at<=r.endMile&&P.forgeOptions[r.categories[0]]
+     :Math.abs(r.mile-at)<=18)).sort((a,b)=>Number(!!a.regionalLibrary)-Number(!!b.regionalLibrary)
+       ||Math.abs(a.mile-at)-Math.abs(b.mile-at));
+  const stories=nearby.map(r=>({key:r.id,title:r.title,line:r.text,url:r.url,marker:false,grade:0,
+   categories:r.categories,regionalPilot:true,regionalLibrary:!!r.regionalLibrary}));
+  return P.mode===0?orderExploreExtras(stories).concat(geographicExtras()):stories;
+ }"""),
         ("const key='miles.pilot.4a';","const key='miles.pilot.4b';"),
         ("const webCache='miles.pilot.wiki.1';","const webCache='miles.corridor.wiki.1';"),
         ("const devKey='miles.pilot.dev.1',","const devKey='miles.corridor.dev.1',"),
@@ -260,7 +282,8 @@ def render_corridor(source, rows, route):
         ("function projectRoute(s,path=pts,distances=cum){","function projectRoute(s,path=pts,distances=cum){\n if(route?.contentPilot&&s.pilotListen&&path===pts){const q=projectRoute({p:s.pilotListen},path,distances);return {...q,anchor:s.pilotListen}}"),
         ("contentPilot?35:","contentPilot?65:"),
         ("Content Engine preview · simulated straight-line route, not driving directions. Separate test progress.","I-75 Content Engine preview · existing simulated route. Nearby stories are not physical visits. Separate test progress."),
-        ("'Test new '+label+' stories ('","'Test I-75 '+label+' ('"),
+        ("'Test new '+label+' stories ('+stories.length+')'",
+         "'Test I-75 '+label+' ('+stories.filter(r=>!r.regional).length+' markers · '+stories.filter(r=>r.regional).length+' regional)'"),
         ("const direct=p.geoRecord?.categories||p.categories||exploreTagTable[id];","const direct=p.geoRecord?.categories||p.categories||D.sites[p.i]?.pilotCategories||exploreTagTable[id];"),
     ]
     for old,new in changes:
@@ -272,17 +295,19 @@ def playable_rows(folder, route, *, live=None, allow_empty=False):
     report = pilot.read_json(folder/"discovery.json")
     if report["corridor"]["routeSha256"] != route_digest(route):
         raise ValueError("Route geometry changed after discovery.")
+    by_id = corridor_coverage.registry(report["proposedPlaces"])
     live = corridor_editorial.apply_recovery(pilot.read_json(folder/"live.json") if live is None else live, folder)
     corridor_editorial.apply_immersion(live, folder / "live.json")
+    corridor_coverage.apply_retries(live, folder)
     rows = pilot.approved_stories(live, report, cap=MAX_PER_MODE*2, allow_empty=allow_empty)
-    by_id = {p["id"]:p for p in report["proposedPlaces"]}
     for r in rows:
         p = by_id[r["id"]]
         # Recompute from immutable real coordinates, never trust projected points supplied by a model.
         projection = locate(r["location"],route["points"])
         if projection["gapMiles"] > BUFFER_MILES:
             raise ValueError("Approved location no longer within corridor")
-        r.update(projection, regional=projection["gapMiles"] > .12 or p["attributes"]["discovery"]["candidateKind"]=="regional_narration")
+        r.update(projection, regional=(projection["gapMiles"] > .12 or p["attributes"]["discovery"]["candidateKind"] == "regional_narration"
+                                       or r.get("storyScope") == "regional_context"))
         category = p["attributes"]["discovery"]["category"]
         r["categories"] = {
             "natural_attraction": ["nature", "geography"], "nature_area": ["nature", "geography"],
@@ -290,8 +315,10 @@ def playable_rows(folder, route, *, live=None, allow_empty=False):
             "historic_site": ["history", "landmarks"], "civic_landmark": ["history", "culture"],
             "cultural_attraction": ["culture", "history"], "distinctive_architecture": ["landmarks", "history"],
         }.get(category, ["landmarks", "unusual"])
-        r["url"] = next((s["url"] for s in p["sources"] if (s.get("url") or "").startswith("https://")), "")
-    return rows
+        r["url"] = r.pop("evidenceUrl", "") or next(
+            (s["url"] for s in p["sources"] if (s.get("url") or "").startswith("https://")), "")
+    source = (ROOT / "index.html").read_text("utf-8")
+    return rows + corridor_coverage.library_rows(source, mileage(route["points"])[-1])
 
 
 def build(folder, route, *, audio=False):
@@ -305,7 +332,10 @@ def build(folder, route, *, audio=False):
     source = (ROOT/"index.html").read_text("utf-8")
     render_corridor(source,rows,route)
     if audio and pending:
-        pilot.generate_audio(pending,config,budget,scope=AUDIO_SCOPE,max_requests=MAX_PER_MODE * 2)
+        scope = REGIONAL_AUDIO_SCOPE if all(r.get("regionalLibrary") for r in pending) else AUDIO_SCOPE
+        if scope == AUDIO_SCOPE:
+            pending = [r for r in pending if not r.get("regionalLibrary")]
+        pilot.generate_audio(pending, config, budget, scope=scope, max_requests=MAX_PER_MODE * 2)
     write_playable(source, rows, route, budget, ROOT / "miles-i75-pilot.html", state=STATE)
 
 
@@ -313,7 +343,7 @@ def write_playable(source, rows, route, budget, output, *, state, require_comple
     recordings = []
     for row in rows:
         data = pilot.checked_audio(row, budget, state)
-        if data:
+        if data or (row.get("regionalLibrary") and not require_complete):
             recordings.append((row, data))
         elif require_complete:
             raise ValueError("An approved premium recording is still missing.")
@@ -322,9 +352,12 @@ def write_playable(source, rows, route, budget, output, *, state, require_comple
     prefix = "data:audio/mpeg;base64,"
     bare = render_corridor(source, [row for row, _ in recordings], route)
     embedded_size = len(bare.encode()) + sum(len(prefix) + 4 * ((len(data) + 2) // 3) + len(',"audio":""')
-                                            for _, data in recordings)
+                                            for _, data in recordings if data)
     ready = []
     for row, data in recordings:
+        if not data:
+            ready.append(row)
+            continue
         if embedded_size <= MAX_EMBEDDED_BYTES:
             audio = prefix + base64.b64encode(data).decode("ascii")
         else:
@@ -337,23 +370,53 @@ def write_playable(source, rows, route, budget, output, *, state, require_comple
         print("Large preview uses local verified recordings in", output.parent / AUDIO_ASSETS)
     rendered = render_corridor(source, ready, route).encode()
     atomic_write(output, rendered)
-    print("Built:", output, "ready", len(ready), "of", len(rows), "approved locally.")
-    print("Coverage:", json.dumps(coverage(route, ready)))
+    print("Built:", output, "verified premium:", sum(data is not None for _, data in recordings),
+          "authored device narration:", sum(data is None for _, data in recordings))
+    print("Coverage:", json.dumps(coverage(route, ready + corridor_coverage.existing_regions(source, route))))
 
 
 def coverage(route, ready):
     length = mileage(route["points"])[-1]
     section_count = math.ceil(length / SEGMENT_MILES)
-    result = {}
+
+    def density(rows):
+        points = sorted(r["mile"] for r in rows)
+        ends = [0, *points, length]
+        sections = {min(section_count - 1, int(mile / SEGMENT_MILES)) for mile in points}
+        for row in rows:
+            if row["regional"]:
+                lo = max(0, row.get("startMile", row["mile"] - 18))
+                hi = min(length, row.get("endMile", row["mile"] + 18))
+                sections.update(range(int(lo / SEGMENT_MILES), min(section_count, int(hi / SEGMENT_MILES) + 1)))
+        return {"stories": len({row["id"] for row in rows}),
+                "largestAnchorGapMiles": round(max(b-a for a,b in zip(ends, ends[1:])), 1),
+                "emptyMileRanges": [[i * SEGMENT_MILES, round(min(length, (i + 1) * SEGMENT_MILES), 1)]
+                                    for i in range(section_count) if i not in sections]}
+
+    result, physical, regional_ids = {}, {}, {}
     for mode in ("explore", "imagine"):
         stories = [r for r in ready if r["experience"] == mode]
-        miles = sorted(r["mile"] for r in stories)
-        ends = [0, *miles, length]
-        populated = {min(section_count - 1, int(mile / SEGMENT_MILES)) for mile in miles}
-        result[mode] = {"readyStories": len(stories), "physicalMarkers": sum(not r["regional"] for r in stories),
-                        "largestGapMiles": round(max(b-a for a,b in zip(ends, ends[1:])), 1),
-                        "emptyMileRanges": [[i * SEGMENT_MILES, round(min(length, (i + 1) * SEGMENT_MILES), 1)]
-                                            for i in range(section_count) if i not in populated]}
+        markers = [r for r in stories if not r["regional"]]
+        regional = [r for r in stories if r["regional"]]
+        physical[mode] = {r["id"] for r in markers}
+        regional_ids[mode] = {r["id"] for r in regional}
+        overall = density(stories)
+        result[mode] = {"readyStories": overall["stories"], "physicalMarkers": len(physical[mode]),
+                        "regionalStories": density(regional)["stories"],
+                        "largestGapMiles": overall["largestAnchorGapMiles"],
+                        "emptyMileRanges": overall["emptyMileRanges"],
+                        "physicalCoverage": density(markers), "regionalCoverage": density(regional),
+                        "balancedEstimatedQuiet": corridor_coverage.estimated_quiet(
+                            [row for row in stories if row.get("text")], length)}
+    result["registry"] = {
+        "sharedPhysicalLocations": sorted(physical["explore"] & physical["imagine"]),
+        "exploreOnly": sorted(physical["explore"] - physical["imagine"]),
+        "imagineOnly": sorted(physical["imagine"] - physical["explore"]),
+        "regionalInOtherMode": {
+            "explore": sorted(physical["imagine"] & regional_ids["explore"]),
+            "imagine": sorted(physical["explore"] & regional_ids["imagine"]),
+        },
+    }
     return result
 
 
@@ -361,7 +424,11 @@ def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     immersion_commands = ("immersion-preview", "immersion-approve")
     review_commands = ("reassess", "regenerate", "recovery-preview", "recovery-approve", *immersion_commands)
-    p.add_argument("command", choices=("prepare", "generate", "automate", "build", *review_commands))
+    p.add_argument("command", choices=("prepare", "generate", "automate", "build", "coverage-preview",
+                                       "explore-retry-preview", "explore-retry", *review_commands))
+    p.add_argument("--place-id", help="Canonical Explore location for a targeted retry.")
+    p.add_argument("--research", action="store_true", help="Fetch bounded public evidence during Explore retry preview.")
+    p.add_argument("--build-preview", action="store_true", help="Create a local coverage preview from bundled audio.")
     p.add_argument("--allow-partial",action="store_true",help="Plan from successful sources even in partially covered sections (preview only).")
     p.add_argument("--live",action="store_true",help="Enable live generation; automate previews before asking for approval.")
     p.add_argument("--batch",type=int,choices=range(1,6),default=5)
@@ -375,8 +442,16 @@ def main(argv=None):
     p.add_argument("--report", type=Path, help="Alternate live report for the immersion commands.")
     p.add_argument("--expect-text-sha256", help="Proposed narration checksum from immersion-preview.")
     args = p.parse_args(argv)
-    if args.command != "automate" and (args.limit_per_mode is not None or args.max_spend_usd is not None):
-        p.error("--limit-per-mode and --max-spend-usd require automate")
+    if args.limit_per_mode is not None and args.command != "automate":
+        p.error("--limit-per-mode requires automate")
+    if args.max_spend_usd is not None and args.command not in ("automate", "explore-retry"):
+        p.error("--max-spend-usd requires automate or explore-retry")
+    if args.place_id is not None and args.command not in ("explore-retry", "explore-retry-preview"):
+        p.error("--place-id requires an Explore retry command")
+    if args.research and args.command != "explore-retry-preview":
+        p.error("--research requires explore-retry-preview")
+    if args.build_preview and args.command != "coverage-preview":
+        p.error("--build-preview requires coverage-preview")
     if args.limit_per_mode is not None and not 0 <= args.limit_per_mode <= MAX_PER_MODE:
         p.error(f"--limit-per-mode must be between 0 and {MAX_PER_MODE}")
     if args.command == "automate" and args.audio:
@@ -394,7 +469,19 @@ def main(argv=None):
         if args.command == "immersion-approve" and not args.expect_text_sha256:
             p.error("immersion-approve requires --expect-text-sha256 from the preview")
         return corridor_editorial.main(args, args.report or FOLDER / "live.json")
-    route=extract_route((ROOT/"index.html").read_text("utf-8"))
+    if args.command in ("explore-retry", "explore-retry-preview"):
+        if args.command == "explore-retry":
+            if not args.live or not args.place_id:
+                p.error("explore-retry requires --live and --place-id")
+            from .__main__ import phase3c_pilot_lock
+            with phase3c_pilot_lock():
+                return corridor_coverage.explore_retry(FOLDER, place_id=args.place_id, live=True,
+                                                       max_spend_usd=args.max_spend_usd)
+        return corridor_coverage.explore_retry(FOLDER, place_id=args.place_id, research=args.research)
+    source = (ROOT / "index.html").read_text("utf-8")
+    route = extract_route(source)
+    if args.command == "coverage-preview":
+        return corridor_coverage.preview_published(source, route, ROOT, build=args.build_preview)
     if args.command=="prepare":
         prepare(FOLDER,route,args.allow_partial)
     elif args.command=="generate":

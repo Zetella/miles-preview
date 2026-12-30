@@ -475,3 +475,77 @@ use the sibling `miles-i75-audio/` folder of verified MP3s. Keep that folder
 alongside the HTML when testing. With an existing local HTTP server, open
 `/miles-i75-pilot.html`. Publishing remains a separate step. Restore
 `safety.allowPaidCalls` to `false` when finished.
+
+### Validate storytelling coverage on I-75
+
+From the repository root:
+
+```bash
+node --test content-engine/tests/test_story_scheduling.js
+cd content-engine
+python3 -m unittest discover
+python3 -m miles_content validate
+python3 -m miles_content.corridor_pilot coverage-preview --build-preview
+```
+
+The last command uses the 25 recordings bundled in the published I-75 pilot
+and creates a separate local `miles-i75-coverage-preview.html`. It needs no
+live report, API key, or paid calls. Serve the repository root to open the
+preview in a browser:
+
+```bash
+cd ..
+python3 -m http.server 3000
+```
+
+Open `/miles-i75-coverage-preview.html` on the server. The two I-75 simulator
+choices show physical marker and regional counts. **Story frequency** offers
+Relaxed, Balanced, Frequent, and Mile Markers Only. The default Balanced
+target starts four to six quiet minutes after playback ends. Content
+availability, selected topics, and nearby eligible markers can extend a lull.
+The coverage command reports modeled times at 65 mph, using midpoint pacing
+and estimated spoken durations. Those values are route estimates.
+
+Explore can use the existing reviewed regional catalog along the full I-75
+route. Imagine has a reusable regional library with world-specific terms.
+Compatible wording reuses exact-text premium audio. New authored lines in
+the offline coverage preview can use the device narrator until premium audio
+is available. A live `automate` run records missing default-world library
+audio under the existing authorization and ledger limits.
+
+Newly prepared plans prioritize the same canonical locations in each mode.
+Existing plans, geographic IDs, coordinates and collection history stay
+in place. Each experience retains independent story eligibility. Regional
+fallbacks use the geographic context without awarding a physical marker.
+
+### Preview and retry a rejected Explore location
+
+Use the Cloud Shell checkout that holds your frozen corridor state. From
+`content-engine/`:
+
+```bash
+python3 -m miles_content.corridor_pilot explore-retry-preview
+read -r -p 'Canonical placeId from the preview: ' place_id
+python3 -m miles_content.corridor_pilot explore-retry-preview \
+  --place-id "$place_id" --research
+```
+
+The first preview lists rejected and withheld locations at no cost. The
+second checks identity-matched public sources if deeper research is needed
+and freezes usable evidence for the retry. Short stories can use one strong
+documented detail. Regional evidence supports regional narration, and
+consequential claims lacking appropriate verification stay in review.
+
+To generate and independently review the targeted retry, enable local paid
+calls and use the existing Gemini credentials:
+
+```bash
+python3 -m miles_content.corridor_pilot explore-retry --live \
+  --place-id "$place_id" --max-spend-usd 0.50
+```
+
+Type `RETRY` once. Results stay in `state/corridor-i75/explore-retries/`.
+Only an editorial pass enters the existing build and audio workflow. To
+process missing approved audio without selecting any new marker candidates,
+use `python3 -m miles_content.corridor_pilot automate --live --limit-per-mode 0`.
+Restore paid calls to disabled when finished. Publishing remains separate.

@@ -68,7 +68,11 @@ def approved_stories(report, discovery, *, cap=CAP, allow_empty=False):
             raise ValueError("Missing pilot place or story title")
         seen.add((pid, experience))
         rows.append({"id": pid, "experience": experience, "name": p["name"], "title": n["title"],
-                     "location": loc, "text": text})
+                     "location": loc, "text": text,
+                     **({"storyScope": n["storyScope"]} if "storyScope" in n else {}),
+                     **({"evidenceUrl": next((s["url"] for s in n.get("sources", [])
+                                              if (s.get("url") or "").startswith("https://")), "")}
+                        if n.get("storyScope") == "regional_context" else {})})
     if len(rows) > cap:
         raise ValueError("Pilot exceeds story cap")
     if not rows and not allow_empty:
@@ -180,6 +184,17 @@ def render(html, rows):
     if not match:
         raise ValueError("Miles catalog not found.")
     existing = {s["key"] for s in json.loads(match.group(1))["sites"]}
+    coordinates, entries = {}, set()
+    for row in rows:
+        key = row["id"]
+        edition = (key, row["experience"])
+        if edition in entries:
+            raise ValueError("Duplicate narration for geographic ID and mode: " + key)
+        entries.add(edition)
+        if not row.get("regionalLibrary"):
+            location = row["location"]
+            if coordinates.setdefault(key, location) != location:
+                raise ValueError("Conflicting coordinates for canonical geographic ID: " + key)
     if existing.intersection(r["id"] for r in rows):
         raise ValueError("Pilot would collide with a bundled Miles place.")
     patches = [
@@ -210,6 +225,7 @@ def render(html, rows):
         ("function pickDelay(){", "function pickDelay(){if(route?.contentPilot){wait=Infinity;txt('maxlabel','Pilot');return;}"),
         ("installCustom();listVoices();", """const pilotSites=new Map();
 for(const r of pilotRows){
+ if(r.regionalLibrary)continue;
  const m=r.experience==='imagine'?1:0;
  if(!pilotSites.has(r.id)){
   if(siteIds.has(r.id))throw Error('Pilot place duplicates existing catalog: '+r.id);
@@ -220,8 +236,8 @@ for(const r of pilotRows){
 }
 const pilotRouteIndex={};
 for(const [mode,experience] of [[0,'explore'],[1,'imagine']]){
- const sites=pilotRows.filter(r=>r.experience===experience).sort((a,b)=>a.location[0]-b.location[0]||a.location[1]-b.location[1]);
- if(!sites.length)continue;
+ const sites=pilotRows.filter(r=>r.experience===experience&&!r.regionalLibrary).sort((a,b)=>a.location[0]-b.location[0]||a.location[1]-b.location[1]);
+ if(!sites.length&&!pilotRows.some(r=>r.experience===experience&&r.regionalLibrary))continue;
  const points=sites.map(r=>r.location.slice()),a=points[0],b=points.at(-1);
  points.unshift([a[0]-.004,a[1]]);points.push([b[0]+.004,b[1]]);
  pilotRouteIndex[mode]=D.routes.length;

@@ -268,3 +268,55 @@ class NPSStorySource:
             # Do not include the request, URL parameters, credential, or body in reports.
             errors.append(f"nps research: {type(exc).__name__}")
         return {"references": refs, "facts": facts, "errors": errors}
+
+
+class RegionalStorySource(StoryResearchSource):
+    """Bounded follow-up on geographically verified, substantive nearby topics."""
+    source_name = "regional-story-research-v1"
+    topics = re.compile(
+        r"river|creek|spring|watershed|geology|forest|wildlife|refuge|state park|"
+        r"railroad|railway|mill|industry|county|museum|culture|archaeolog|historic",
+        re.I,
+    )
+
+    def collect(self, place):
+        refs, facts, errors = [], [], []
+        loc = place.get("location")
+        if not isinstance(loc, list) or len(loc) != 2:
+            return {"references": refs, "facts": facts, "errors": errors}
+        try:
+            geo = self.fetch(WIKI, action="query", list="geosearch",
+                             gscoord=f"{loc[1]}|{loc[0]}", gsradius=10000, gslimit=40)
+            nearby = sorted(geo.get("query", {}).get("geosearch", []),
+                            key=lambda row: (row.get("dist", 10001), row.get("title", "")))
+        except (OSError, ValueError, TypeError) as exc:
+            return {"references": refs, "facts": facts, "errors": [f"regional discovery: {type(exc).__name__}"]}
+        titles = [row["title"] for row in nearby if self.topics.search(row.get("title", ""))
+                  and _norm(row["title"]) != _norm(place.get("name", ""))][:3]
+        for title in dict.fromkeys(titles):
+            try:
+                pages = self.fetch(WIKI, action="query", titles=title, redirects=1,
+                                   prop="extracts|coordinates|pageprops|info", inprop="url",
+                                   explaintext=1, exchars=2500).get("query", {}).get("pages", [])
+                for page in pages:
+                    coords = page.get("coordinates") or []
+                    actual = page.get("title", "")
+                    revision = page.get("lastrevid")
+                    if (not coords or not revision or _norm(actual) != _norm(title)
+                            or "disambiguation" in page.get("pageprops", {})
+                            or _distance_km(loc, [coords[0]["lon"], coords[0]["lat"]]) > 10):
+                        continue
+                    idx = len(refs)
+                    refs.append({"type": "wikipedia", "ref": f"{actual}@{revision}",
+                                 "url": f"https://en.wikipedia.org/w/index.php?oldid={revision}",
+                                 "license": "CC BY-SA 4.0", "attribution": f"Wikipedia contributors: {actual}",
+                                 "retrievedAt": _now()})
+                    for sentence in re.split(r"(?<=[.!?])\s+(?=[A-Z0-9])|\n+", page.get("extract", "")):
+                        sentence = sentence.strip()
+                        if 8 <= len(sentence.split()) <= 65 and sentence.endswith((".", "!", "?")):
+                            statement = f"Regional context about {actual}: {sentence}"
+                            key = "regional:" + hashlib.sha256(statement.encode()).hexdigest()[:14]
+                            facts.append(_fact(place, idx, statement, key, "regional_context"))
+            except (OSError, ValueError, TypeError, KeyError) as exc:
+                errors.append(f"regional article research: {type(exc).__name__}")
+        return {"references": refs, "facts": facts, "errors": errors}

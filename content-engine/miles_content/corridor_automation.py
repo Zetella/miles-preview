@@ -84,7 +84,7 @@ def summarize(folder, route, checkpoint, plans, budget, *, strict_audio):
     ready, pending, errors = audio_inventory(rows, budget, engine.STATE, strict=strict_audio)
     counts = {}
     for mode in MODES:
-        approved_ids = {r["id"] for r in rows if r["experience"] == mode}
+        approved_ids = {r["id"] for r in rows if r["experience"] == mode and not r.get("regionalLibrary")}
         outcome_key = "exploreOutcome" if mode == "explore" else "resolution"
         reviewed = checkpoint[mode]
         counts[mode] = {
@@ -95,7 +95,8 @@ def summarize(folder, route, checkpoint, plans, budget, *, strict_audio):
         }
     return rows, pending, {"candidates": counts, "verifiedRecordings": len(ready),
                            "pendingRecordings": len(pending), "audioErrors": errors,
-                           "coverage": corridor.coverage(route, ready)}
+                           "coverage": corridor.coverage(route, ready + corridor.corridor_coverage.existing_regions(
+                               (corridor.ROOT / "index.html").read_text("utf-8"), route))}
 
 
 def preview(folder, route, checkpoint, plans, targets, completed, budget, config, cap):
@@ -163,7 +164,7 @@ def run(folder, route, config, cap, live, batch, limit_per_mode):
             raise PermissionError("Paid calls are disabled in engine.config.json")
         if budget.status()["level"] == "paused":
             raise BudgetError("spending is paused")
-        budget.require_settled((digest, corridor.AUDIO_SCOPE))
+        budget.require_settled((digest, corridor.AUDIO_SCOPE, corridor.REGIONAL_AUDIO_SCOPE))
     if new_text or refresh_report:
         engine._require_live_provider_args(args)
 
@@ -201,10 +202,11 @@ def run(folder, route, config, cap, live, batch, limit_per_mode):
             spent, _ = budget.run_totals()
             print(f"Automated text progress {current} of {targets}. Recorded ${spent / MICRO:.6f}.", flush=True)
         rows, pending, _ = summarize(folder, route, checkpoint, plans, budget, strict_audio=True)
-        for start in range(0, len(pending), corridor.AUDIO_BATCH):
-            pilot.generate_audio(pending[start:start + corridor.AUDIO_BATCH], config, budget, engine.STATE, provider,
-                                 scope=corridor.AUDIO_SCOPE, max_requests=corridor.MAX_PER_MODE * 2,
-                                 authorized_run=True)
+        for library, scope in ((False, corridor.AUDIO_SCOPE), (True, corridor.REGIONAL_AUDIO_SCOPE)):
+            group = [r for r in pending if bool(r.get("regionalLibrary")) == library]
+            for start in range(0, len(group), corridor.AUDIO_BATCH):
+                pilot.generate_audio(group[start:start + corridor.AUDIO_BATCH], config, budget, engine.STATE, provider,
+                                     scope=scope, max_requests=corridor.MAX_PER_MODE * 2, authorized_run=True)
         if budget.status()["paused"] == "request exceeded reserved estimate":
             raise BudgetError("A provider exceeded the reservation. Review billing before continuing.")
         if rows:
