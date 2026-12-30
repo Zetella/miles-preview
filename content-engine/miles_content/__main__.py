@@ -603,6 +603,7 @@ def _run_phase3c_pilot(args, *, setup=None, budget=None, corridor_limits=None):
                 preferred_duration="standard",
                 assessment_provider=assessment_provider,
                 assessment_cache=phase3a.AssessmentCache(STATE / "assessment-cache"),
+                **({"coverage": True} if corridor_batch is not None else {}),
                 **({"recent_narrations": [n["text"] for prev in explore_out for n in prev.get("narrationRecords", [])]} if use_editorial else {}),
             )
             explore_out.append({

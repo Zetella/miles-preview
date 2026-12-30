@@ -728,7 +728,7 @@ body:is([data-page=home],[data-page=setup],[data-page=journal],[data-page=profil
 <button id="savedPlaceDelete">Delete saved place</button></dialog>
 <div id="person" class="sheet" hidden><h1>Traveler profile</h1><button class="audioLink">Journey audio</button> <button class="labLink">Simulator settings</button><h2 id="medal"></h2><p id="totals"></p></div>
 <div id="navBar"><button data-screen="home">⌂ Home</button><button data-screen="journal">▤ Journal</button><button data-screen="profile">♙ Profile</button></div>
-<dialog id="settings"><button class="closePane" aria-label="Close settings">←</button><h2>Settings</h2><label class="preference">Discovery Preferences<select class="rule"><option value="fresh">Fresh Perspective</option><option value="all">All Discoveries</option><option value="new">New Discoveries Only</option></select></label><label class="preference">Explore story frequency<select id="settingsPace"><option value="1">Relaxed</option><option value="3">Balanced</option><option value="4">Immersive</option></select></label><div class="exploreInterestPanel"></div><label><input id="restoreSession" type="checkbox"> Restore last session</label><small id="savedName"></small><button class="resumeSaved">Resume Journey</button><button class="audioLink">Journey audio</button><button id="simulationSetup">Simulated journeys · testing</button><button class="labLink">Simulator settings & diagnostics</button><small>Choose a route, test narration, or inspect sources.</small><small>Simulator build: atlas-2026-11 · <a href="photos/credits.tsv" target="_blank" rel="noopener">Marker photo credits</a></small></dialog>
+<dialog id="settings"><button class="closePane" aria-label="Close settings">←</button><h2>Settings</h2><label class="preference">Discovery Preferences<select class="rule"><option value="fresh">Fresh Perspective</option><option value="all">All Discoveries</option><option value="new">New Discoveries Only</option></select></label><label class="preference">Story frequency<select id="settingsPace"><option value="1">Relaxed</option><option value="3">Balanced</option><option value="4">Frequent</option><option value="0">Mile Markers Only</option></select></label><div class="exploreInterestPanel"></div><label><input id="restoreSession" type="checkbox"> Restore last session</label><small id="savedName"></small><button class="resumeSaved">Resume Journey</button><button class="audioLink">Journey audio</button><button id="simulationSetup">Simulated journeys · testing</button><button class="labLink">Simulator settings & diagnostics</button><small>Choose a route, test narration, or inspect sources.</small><small>Simulator build: atlas-2026-11 · <a href="photos/credits.tsv" target="_blank" rel="noopener">Marker photo credits</a></small></dialog>
 <dialog id="mix">
 <div class="barTitle"><button class="closePane" aria-label="Back">←</button>Journey audio</div>
 <h2>Listening mode</h2>
@@ -813,7 +813,7 @@ body:is([data-page=home],[data-page=setup],[data-page=journal],[data-page=profil
 <label>Travel speed <span id="mph"></span><input id="speed" type="range" min="0" max="75" value="3"></label>
 <label>Direction<select id="dir"><option>Forward</option><option>Reverse</option></select></label>
 <label>Story depth<select id="depth"><option>Brief</option><option>Standard</option><option selected>In-depth</option><option>Storyteller</option></select></label>
-<label>Conversation<select id="pace"><option>Off</option><option>Quiet</option><option>Relaxed</option><option selected>Conversational</option><option>Talkative</option></select></label>
+<label>Story frequency<select id="pace"><option value="Off">Mile Markers Only</option><option value="Quiet">Relaxed</option><option value="Relaxed" hidden>Relaxed</option><option value="Conversational" selected>Balanced</option><option value="Talkative">Frequent</option></select></label>
 <label class="preference">Discovery Preferences<select class="rule"><option value="fresh">Fresh Perspective</option><option value="all">All Discoveries</option><option value="new">New Discoveries Only</option></select></label><label>Discovery area<select id="discovery"><option>Local</option><option>Regional</option><option>Random</option><option>Mixed</option></select></label>
 <label>Silence ceiling <span id="maxlabel"></span><input id="cap" type="range" min="30" max="480" step="5" value="120"></label>
 <label><input id="auto" type="checkbox" checked> Automatic narration</label><label><input type="checkbox" id="trivia" checked> Trivia fallback</label>
@@ -1470,7 +1470,7 @@ function award(p,heard){
  P.hearings[id]=rec;finishedKeys.add(p.key);readyBacklog.delete(p.key);
  if(heard){rememberStoryTopics(p);if(P.mode===0){const tags=storyCategories(p),chosen=tags.find(t=>P.exploreInterests.includes(t)&&!recentExploreCategories.includes(t))||tags.find(t=>P.exploreInterests.includes(t))||tags[0];if(chosen)recentExploreCategories=recentExploreCategories.concat(chosen).slice(-4)}}
  if(p.marker)P.replayArchive[id]=replaySnapshot(p);
- if(p.ambientForge){progress();note('Fantasy extra · '+p.title);return}
+ if(p.ambientForge||p.regionalLibrary){progress();note('Regional story · '+p.title);return}
  tripCount++;let newCredit=false;
  if(p.marker){
   visited.add(p.key);
@@ -1953,9 +1953,25 @@ function basePassage(i){
  return {key:s.key,i,title:s.name,line,dynamicPrefix,url:audit.url,grade:s.grade>=10?2:s.grade>=8?1:0,marker:true}
 }
 function show(p){
- if(!p)return;last=p;if(!P.mode&&p.i!=null&&!$('inspectBox').open)$('inspect').value=p.i;$('story').scrollTop=0;let site=D.sites[p.i];txt('kind',P.mode===1?'Fiction · '+currentWorld().name:P.mode===2?'Your story':p.lore?'Local legend • Folklore':(site?.center?'Regional story • ':'')+(fiction()?'Fiction • ':'')+(p.marker?'Mile Marker':'Ambient Discovery'));txt('title',p.title);txt('story',p.line);txt('raw',site?.raw||p.source||'No landmark source for this passage.');$('source').hidden=!!P.mode||!site&&!p.lore&&!p.url;$('source').href=p.url||site?.url||'#'
+ if(!p)return;last=p;if(!P.mode&&p.i!=null&&!$('inspectBox').open)$('inspect').value=p.i;$('story').scrollTop=0;let site=D.sites[p.i];txt('kind',P.mode===1?'Fiction · '+currentWorld().name+(p.regionalLibrary||p.regionalPilot?' · Regional story':''):P.mode===2?'Your story':p.lore?'Local legend • Folklore':((site?.center||p.regionalLibrary||p.regionalPilot)?'Regional story • ':'')+(fiction()?'Fiction • ':'')+(p.marker?'Mile Marker':'Ambient Discovery'));txt('title',p.title);txt('story',p.line);txt('raw',site?.raw||p.source||'No landmark source for this passage.');$('source').hidden=!!P.mode||!site&&!p.lore&&!p.url;$('source').href=p.url||site?.url||'#'
 }
-function pickDelay(){let [lo,hi]=D.gaps[idx('pace')];wait=idx('pace')?Math.min(val('cap'),Math.round(lo+Math.random()*(hi-lo))):Infinity;txt('maxlabel',idx('pace')?val('cap')+' s':'Off')}
+function storyFrequencyMode(){return (P.mode===0||P.mode===1)&&!mystery()&&!trialMode}
+function storyQuietWindow(pace){
+ return [null,[480,720],[480,720],[240,360],[120,180]][pace]??null
+}
+function restoreStoryWait(seconds){
+ const window=storyFrequencyMode()?storyQuietWindow(idx('pace')):null;
+ if(storyFrequencyMode()&&(!window||seconds<window[0]||seconds>window[1]||!Number.isFinite(seconds)))pickDelay();
+ else wait=seconds??Infinity
+}
+function pickDelay(){
+ if(storyFrequencyMode()){
+  const window=storyQuietWindow(idx('pace'));
+  wait=window?Math.round(window[0]+Math.random()*(window[1]-window[0])):Infinity;
+  txt('maxlabel',window?window[0]/60+'–'+window[1]/60+' min':'Mile Markers Only');return
+ }
+ let [lo,hi]=D.gaps[idx('pace')];wait=idx('pace')?Math.min(val('cap'),Math.round(lo+Math.random()*(hi-lo))):Infinity;txt('maxlabel',idx('pace')?val('cap')+' s':'Off')
+}
 function travelIndex(){return idx('travel')>0?idx('travel')-1:liveJourney?detectedMode:val('speed')<6?0:val('speed')<15?1:2}
 function updateTravelDetection(mph,stamp){
  if(!Number.isFinite(mph)||mph<1){modeCandidate=null;smoothedModeSpeed=null;return}
@@ -2273,7 +2289,7 @@ function watchLive(){
      change(prev.mode);decorate();$('route').selectedIndex=prev.route;$('dir').selectedIndex=prev.direction;$('travel').selectedIndex=prev.travel;$('destination').value=prev.destination||''
     }else $('route').selectedIndex=idx('testRoute');
     started=false;loadRoute();liveJourney=true;
-    if(prev){restoreMarks(prev);seq=prev.seq||0;lastArea=-(prev.lastAreaAge??Infinity);lastGate=-(prev.gateAge??999);quiet=prev.quiet||0;wait=prev.wait??Infinity;tripCount=prev.count||0;pos=Math.max(0,prev.pos||0);held.clear();for(const [key,seconds] of prev.backlog||[])held.set(key,Math.min(180,seconds))}
+    if(prev){restoreMarks(prev);seq=prev.seq||0;lastArea=-(prev.lastAreaAge??Infinity);lastGate=-(prev.gateAge??999);quiet=prev.quiet||0;restoreStoryWait(prev.wait);tripCount=prev.count||0;pos=Math.max(0,prev.pos||0);held.clear();for(const [key,seconds] of prev.backlog||[])held.set(key,Math.min(180,seconds))}
     setRestorePending(false);started=true;run=true;stopped=false;P.welcomed=true;loc=point;bearing=0;angle=null;livePrevious=null;liveDistancePoint=null;tick=performance.now();txt('run','Ⅱ Pause');savePrefs();view('drive')
    }
    if(!liveJourney||stopped)return;
@@ -2381,7 +2397,7 @@ function leaveTrial(){
  if(!trialMode)return;
  let prev=trialSave;halt();window.testingArrival=trialMode=false;trialTarget=-1;trialSlow=false;$('exitTrial').hidden=true;
  P.forgeWorldId=worldById(prev.worldId||'glasswater').id;change(prev.mode);decorate();$('route').selectedIndex=prev.route;$('dir').selectedIndex=prev.dir;$('travel').selectedIndex=prev.travel;$('speed').value=prev.speed;$('time').selectedIndex=prev.time;$('auto').checked=prev.auto;$('spoken').checked=prev.spoken;
- loadRoute();simTestRate=prev.simTestRate||1;pos=prev.pos;started=prev.started;restoreMarks(prev);tripCount=prev.count;quiet=prev.quiet;clock=prev.clock;wait=prev.wait;stopped=prev.stopped;held.clear();for(let [k,v] of prev.held)held.set(k,v);P.resume=prev.resume;locate();refresh();draw();save()
+ loadRoute();simTestRate=prev.simTestRate||1;pos=prev.pos;started=prev.started;restoreMarks(prev);tripCount=prev.count;quiet=prev.quiet;clock=prev.clock;restoreStoryWait(prev.wait);stopped=prev.stopped;held.clear();for(let [k,v] of prev.held)held.set(k,v);P.resume=prev.resume;locate();refresh();draw();save()
 }
 function timingPanel(rows){
  let q=trialMode?rows[trialTarget]:rows.filter(a=>regionVisible(a.i)&&a.delta>=0&&a.gap<230&&eligibleText(a)&&!seen.has(a.s.key)&&!skipStory(a.s.key)).sort((a,b)=>a.delta-b.delta)[0];
@@ -2422,6 +2438,482 @@ function fantasyRegion(){
  for(const site of D.sites){if(site.custom||site.devRemoved||site.center)continue;const d=distance(site.p,loc);if(d<best){nearest=site;best=d}}
  const name=nearest?nearest.name.split(' · ')[0]:route.city;
  forgeRegionCache={route,p:loc.slice(),name};return name
+}
+const territoryStories=[
+ {
+  "id": "rain-tallies",
+  "title": "Rain tallies",
+  "category": "history",
+  "window": [
+   0,
+   0.28
+  ],
+  "text": "The Lantern Guild used to tally rain by the hour, even on roads with no roofs. A dry hour meant a wagon could cross without unloading. The old toll books are full of tiny blank squares. Ask a retired carter which entry matters most, and they will point to a blank one.",
+  "custom": "The clerks of {guild} used to tally rain by the hour. A dry hour meant a wagon could cross without unloading. The old toll books are full of tiny blank squares. A retired carter will tell you those are the entries worth reading."
+ },
+ {
+  "id": "eels-upstream",
+  "title": "An eel's return",
+  "category": "creatures",
+  "window": [
+   0,
+   0.29
+  ],
+  "text": "A young wind eel spends its first summer learning how to carry a drop without spilling it. The older ones are easy to recognize. They can wind past reeds, wheels and impatient geese with a drop balanced under the chin. The geese, for their part, refuse to be impressed.",
+  "custom": "Keepers of {guild} tell of {water} that follows wagons until the road bends away from the bank. It isn't the wagon that interests the creature. A wheel shaking the ground sends little ripples through the shallows, and those ripples shake supper loose from the reeds."
+ },
+ {
+  "id": "shared-bench",
+  "title": "The shared bench",
+  "category": "customs",
+  "window": [
+   0,
+   0.34
+  ],
+  "text": "On the Salt Crown roads, a roadside bench traditionally belongs to the person coming back from a long journey. Someone heading out offers the seat first. It is a small courtesy, especially on market day, when people sit down with more news than they left with.",
+  "custom": "On the roads of {kingdom}, the last seat by the hearth traditionally belongs to someone returning from a long journey. Someone heading out offers the place first. It is a small courtesy, especially on market day, when people come home with more news than they left with."
+ },
+ {
+  "id": "unfinished-map",
+  "title": "The unfinished map",
+  "category": "lore",
+  "window": [
+   0,
+   0.31
+  ],
+  "text": "One of the old Tidewright charts has no ink along its western edge. A keeper of the Lantern Guild once told me that was a perfectly good map of the rain. The roads it omitted were the ones a driver had to ask about in person.",
+  "custom": "One of the old charts from {ancient} has no ink along its western edge. A keeper from {guild} once told me that was a perfectly good map of the rain. The roads it omitted were the ones a driver had to ask about in person."
+ },
+ {
+  "id": "wheel-song",
+  "title": "The slow wheel",
+  "category": "lore",
+  "window": [
+   0.11,
+   0.43
+  ],
+  "text": "A wheelwright can tell a wheel is going wrong by the length of the tune it sings on stone. A good wheel has a steady rhythm. Long before a spoke cracks, the fourth beat begins to arrive just a shade late.",
+  "custom": "A wheelwright can tell a wheel is going wrong by the length of the tune it sings on stone. A good wheel has a steady rhythm. Long before a spoke cracks, the fourth beat begins to arrive just a shade late."
+ },
+ {
+  "id": "river-seals",
+  "title": "Seals for a crossing",
+  "category": "history",
+  "window": [
+   0.13,
+   0.46
+  ],
+  "text": "After the Salt War, merchants carried separate seals for the two banks of some crossings. A clever clerk cut one seal with a design on each side. That was cheaper than persuading two offices to agree, and it put an end to a surprising number of arguments.",
+  "custom": "Merchants between {kingdom} and {rival} once carried separate seals for the two sides of a crossing. A clerk cut one seal with a design on each face. It was cheaper than persuading two offices to agree, and it ended a surprising number of arguments."
+ },
+ {
+  "id": "lantern-hush",
+  "title": "The hush before dawn",
+  "category": "magic",
+  "window": [
+   0.14,
+   0.43
+  ],
+  "text": "Lantern makers in Fen keep the shutters closed while bottling the first light. A little stray daylight can spoil the color of a whole batch. The apprentice holds the corks while the nearest window slowly turns blue. That is the quietest moment in the workshop.",
+  "custom": "An apprentice in a workshop of {guild} holds the tools very still when {power} is first brought out. This part of the work is too slow for spectators. The maker waits until a slight tremor dies away, then passes the finished piece across the bench."
+ },
+ {
+  "id": "missing-bell",
+  "title": "The missing bell",
+  "category": "lore",
+  "window": [
+   0.16,
+   0.48
+  ],
+  "text": "A village once misplaced its market bell. For a month the stallholders opened when the bread was ready. Everyone was so fond of the arrangement that when the bell turned up, the baker got to ring it.",
+  "custom": "A village once misplaced its market bell. For a month the stallholders opened when the bread was ready. Everyone was so fond of the arrangement that when the bell turned up, the baker got to ring it."
+ },
+ {
+  "id": "knots-in-sills",
+  "title": "Knots in the sills",
+  "category": "customs",
+  "window": [
+   0.27,
+   0.57
+  ],
+  "text": "Some hosts tie a tiny knot in the window cord for every guest who tells a good tale. Eventually, the knots make the window hard to open. The remedy is a longer cord. Nobody has ever suggested taking out the old knots.",
+  "custom": "Some hosts tie a tiny knot in the window cord for every guest who tells a good tale. Eventually, the knots make the window hard to open. The remedy is a longer cord. Nobody has ever suggested taking out the old knots."
+ },
+ {
+  "id": "reed-shadows",
+  "title": "Where the reeds lean",
+  "category": "creatures",
+  "window": [
+   0.26,
+   0.56
+  ],
+  "text": "Carter's children used to race the shadows of wind eels across the marsh paths. The trick was to stand still when the eel turned. A moving child would follow the old shadow straight into the soft ground, while a patient one could watch the creature slip past the reeds.",
+  "custom": "A keeper once waited half a day for {water} to emerge from the reeds. Every time the water went still, the keeper expected a head to appear. What finally appeared was a line of little rings, one after another along the bank, tracing the creature's way home."
+ },
+ {
+  "id": "bottle-warmth",
+  "title": "A light that keeps",
+  "category": "magic",
+  "window": [
+   0.29,
+   0.6
+  ],
+  "text": "A lantern keeper once showed me how to carry a little warmth home from a lantern without carrying its light. The trick was a wisp of warm water left around the glass. That was enough on a cold evening to keep the keeper's fingers from stiffening.",
+  "custom": "A keeper of {guild} once showed me a damaged tool made to work with {power}. The keeper could mend it easily, yet left the dent where it was. The dent was the only part the keeper's apprentice could recognize by touch in the dark."
+ },
+ {
+  "id": "quiet-cart",
+  "title": "The quiet cart",
+  "category": "lore",
+  "window": [
+   0.3,
+   0.64
+  ],
+  "text": "A Lantern Guild courier learned to wrap a cart axle so it could pass sleeping houses quietly. The first morning the cart went without a squeak, all the dogs slept. The courier took that for a greater compliment than anything the guild could have written in the ledger.",
+  "custom": "A courier of {guild} learned to wrap a cart axle so it could pass sleeping houses quietly. The first morning the cart went without a squeak, all the dogs slept. The courier took that for a greater compliment than anything the guild could write in a ledger."
+ },
+ {
+  "id": "the-common-road",
+  "title": "The road held in common",
+  "category": "history",
+  "window": [
+   0.43,
+   0.73
+  ],
+  "text": "The old travel ledgers sometimes leave the owner of a stretch of road blank. Keeping it open was a shared obligation, so the clerk found it easier to list the people who owed a day's repair. Those names have survived longer than some of the claims to the land.",
+  "custom": "Travel books kept between {kingdom} and {rival} sometimes leave the owner of a stretch of road blank. The clerk lists the people who owed a day's repair instead. Those names have survived longer than some of the claims to the land."
+ },
+ {
+  "id": "lost-spokes",
+  "title": "The spare spoke",
+  "category": "customs",
+  "window": [
+   0.41,
+   0.74
+  ],
+  "text": "An old carter of the Salt Crown carried one spare spoke too long for any wheel on the wagon. If he met someone in trouble, he could cut it down to size. He used it on his own wagon only once. He had to shorten it three times that winter for other people.",
+  "custom": "An old carter of {kingdom} carried a spare spoke too long for any wheel on the wagon. If someone else was in trouble, there was room to cut it down. The carter liked to say a favor fits more wheels if you leave a little wood at the end."
+ },
+ {
+  "id": "cloud-drops",
+  "title": "The eel and the cloud",
+  "category": "creatures",
+  "window": [
+   0.44,
+   0.72
+  ],
+  "text": "Wind eels sometimes drift so high above the Marches that the drops they carry are almost invisible. A lantern keeper told me to watch for a brief point of light where the cloud thins. By the time I saw it, the eel had already turned for home.",
+  "custom": "Keepers of {guild} say that {sky} finds the same sheltered perch every season. They don't try to follow it. They watch for the place where the flight path bends and begin their search there once the weather quiets."
+ },
+ {
+  "id": "ferry-paper",
+  "title": "Paper on a ferry",
+  "category": "lore",
+  "window": [
+   0.47,
+   0.78
+  ],
+  "text": "A ferryman in the Marches was once paid in folded paper boats. He set them on a shelf and ran the crossing as usual. In a wet winter, when the work was hard and the waiting long, children filled the shelf again. The boats were never meant to buy a crossing.",
+  "custom": "A ferryman from {rival} was once paid in folded paper boats. The ferryman set them on a shelf and ran the crossing as usual. In a wet winter, when the work was hard and the waiting long, children filled the shelf again. The boats were never meant as payment."
+ },
+ {
+  "id": "puddle-letters",
+  "title": "Letters after rain",
+  "category": "magic",
+  "window": [
+   0.57,
+   0.87
+  ],
+  "text": "A Tidewright once tested a new pen by signing a name on the water in a shallow bowl. The work was finished when the bowl looked empty again. The apprentice tipped it into a jug and delivered the letter without ever seeing a word of it.",
+  "custom": "A workshop in {kingdom} keeps samples of what {ancient} could make from {power}. An apprentice once labeled the simplest piece for a stranger. The label is still on display. It answers the one question the master forgot to ask."
+ },
+ {
+  "id": "meal-on-credit",
+  "title": "A meal on credit",
+  "category": "customs",
+  "window": [
+   0.55,
+   0.87
+  ],
+  "text": "When a traveler buys supper on a promise, an innkeeper sometimes leaves the bowl unmarked. The bowl never owed anybody anything. The traveler can make good on the promise next time or set another place at a table elsewhere.",
+  "custom": "When a traveler buys supper on a promise, an innkeeper sometimes leaves the bowl unmarked. The bowl never owed anybody anything. The traveler can make good on the promise next time or set another place at a table elsewhere."
+ },
+ {
+  "id": "shore-letters",
+  "title": "The shoreline letters",
+  "category": "history",
+  "window": [
+   0.59,
+   0.91
+  ],
+  "text": "The Lantern Guild inherited a bundle of letters with no address beyond a description of the road. The earliest had been carried by a single rider. Later roads made the rider's route obsolete, but the letters still told the guild where people used to leave a lantern for one another.",
+  "custom": "The keepers of {guild} inherited letters addressed only by descriptions of the road. The old route has fallen out of use. The letters still tell the guild where people used to leave a light for someone who was a little late getting home."
+ },
+ {
+  "id": "woods-watch",
+  "title": "The patient watcher",
+  "category": "creatures",
+  "window": [
+   0.61,
+   0.93
+  ],
+  "text": "On some roads in the Marches, a few branches are tilted toward the water even when the air is still. A creature choosing its way along the bank can push a branch aside and leave it swaying. A good keeper waits for the movement to reach the next branch before saying what passed.",
+  "custom": "A keeper of {guild} once spent an evening listening for {woods}. The keeper learned to attend to the pauses between the little ordinary movements in the wood. When the usual rustling fell silent, something was deciding which path to take."
+ },
+ {
+  "id": "weather-ink",
+  "title": "Ink for bad weather",
+  "category": "magic",
+  "window": [
+   0.71,
+   1
+  ],
+  "text": "The Tidewrights used to mark a road on wet paper before drawing it on water. The practice sheet often lasted longer than the finished map. That is why a few of their old mistakes are better known than the routes they got right.",
+  "custom": "The old mapmakers among {ancient} used to practice tracing a road before they committed it to a finished chart. The practice sheets often lasted longer. To this day, a few of their mistakes are better known than the roads they got right."
+ },
+ {
+  "id": "crossing-argument",
+  "title": "An argument over a crossing",
+  "category": "history",
+  "window": [
+   0.72,
+   1
+  ],
+  "text": "Two toll keepers in the Marches once disputed which bank had the better ferry landing. A quiet ferryman started charging the same amount either way, and the dispute lost most of its importance. The ferryman still called the banks by their own names. That part mattered.",
+  "custom": "Two toll keepers from {kingdom} and {rival} once disputed which bank had the better ferry landing. A quiet ferryman started charging the same either way. The ferryman still called the banks by their own names. That part mattered."
+ },
+ {
+  "id": "which-way-home",
+  "title": "Which way home",
+  "category": "lore",
+  "window": [
+   0.73,
+   1
+  ],
+  "text": "People in the Marches used to ask a lantern keeper which way home lay. The keeper I knew always asked when the traveler had last eaten. On the longest roads the answer to one question often made the other much easier to bear.",
+  "custom": "People in {world} used to ask a roadkeeper which way home lay. The keeper I knew always asked when the traveler had last eaten. On the longest roads the answer to one question often made the other much easier to bear."
+ },
+ {
+  "id": "last-light",
+  "title": "The last light on the road",
+  "category": "customs",
+  "window": [
+   0.75,
+   1
+  ],
+  "text": "Some couriers of the Lantern Guild leave the last lamp burning for the next traveler. The custom started with keepers who slept in shifts. There is no tally of lamps left alight. A custom like that does its work best when there is nothing to record.",
+  "custom": "Some couriers of {guild} leave the last lamp burning for the next traveler. The custom began with keepers who slept in shifts. There is no tally of lamps left alight. A custom like that does its work best when there is nothing to record."
+ },
+ {
+  "id": "chalk-marks",
+  "title": "Chalk under the rail",
+  "category": "customs",
+  "window": [
+   0.223,
+   0.275
+  ],
+  "text": "The Lantern Guild chalks an open circle underneath a railing where another courier has left a spare lantern. The mark is small enough to miss until you need it. If the chalk is washed away, the keeper's first job after breakfast is to make the circle again.",
+  "custom": "The keepers of {guild} chalk a circle beneath a railing where supplies have been left for another traveler. The mark is easy to miss when you don't need it. After the rain washes it away, the first task after breakfast is to put it back."
+ },
+ {
+  "id": "storm-ledger",
+  "title": "The storm ledger",
+  "category": "history",
+  "window": [
+   0.334,
+   0.386
+  ],
+  "text": "An old survey of the Marches recorded a road that went missing every wet season. The surveyors wrote down the names of the farms that could still be reached, and let the road have its own blank line. Later keepers came to consult the blank more often than the rest.",
+  "custom": "An old survey of {kingdom} records a road the surveyors lost each wet season. They wrote down the names of the farms they could still reach. Later keepers came to consult that list more often than the map beside it."
+ },
+ {
+  "id": "blind-beacon",
+  "title": "The hooded beacon",
+  "category": "magic",
+  "window": [
+   0.355,
+   0.407
+  ],
+  "text": "A keeper of the Lantern Guild used to test a beacon facing a wall instead of the road. A light that stayed steady in the reflected pool was ready to use. If the pool divided, the keeper had only to wait for the rain to stop.",
+  "custom": "A keeper of {guild} once tested every lamp against the same scarred wall. By looking at the shadow in one of the cracks, the keeper could tell whether a repair had taken. The lamp never needed to leave the workshop."
+ },
+ {
+  "id": "roadkeeper-seat",
+  "title": "The keeper's seat",
+  "category": "lore",
+  "window": [
+   0.474,
+   0.526
+  ],
+  "text": "A roadkeeper once told me the best seat is the one facing the people who are arguing about which way to go. Sooner or later someone will come over and ask. Then you can offer both directions and a little water.",
+  "custom": "A roadkeeper once told me the best seat is the one facing the people who are arguing about which way to go. Sooner or later someone will come over and ask. Then you can offer both directions and a little water."
+ },
+ {
+  "id": "reed-nests",
+  "title": "The reed nests",
+  "category": "creatures",
+  "window": [
+   0.495,
+   0.547
+  ],
+  "text": "A wind eel sometimes curls up on a raft of loose reeds where the water hardly moves. A small ring of displaced stalks is all the nest leaves behind. Keepers stop to count those rings in the old pools, but leave the reeds where they are.",
+  "custom": "A keeper of {guild} says that {water} sometimes rests where the reeds lie nearly flat. In the morning a little ring of loose reeds may be all the keeper sees. A fresh ring tells the keeper to leave that stretch of bank in peace."
+ },
+ {
+  "id": "ford-song",
+  "title": "The ferryman's tune",
+  "category": "lore",
+  "window": [
+   0.516,
+   0.568
+  ],
+  "text": "A ferryman between Fen and the Salt Crown used the same tune to count the pulls of the rope. At either bank it ended on a different note. The people who crossed every day eventually learned to tell which side they were nearing without looking up.",
+  "custom": "A ferryman between {kingdom} and {rival} used a tune to count the pulls of the rope. It ended on a different note at either bank. The regular travelers learned to tell which side they were nearing without looking up."
+ },
+ {
+  "id": "water-measure",
+  "title": "A measure of rain",
+  "category": "magic",
+  "window": [
+   0.625,
+   0.677
+  ],
+  "text": "The Lantern Guild keeps bowls that catch an unusually even measure of rain. When the common bowls disagree, the keepers compare their marks with those on an old iron pot. Nobody remembers who made the pot. That is one reason they trust the marks more than the stories.",
+  "custom": "The keepers of {guild} keep an old iron pot beside the instruments that work with {power}. They use it to compare the marks on newer vessels. Nobody remembers who made the pot, but someone cut each of those marks by hand."
+ },
+ {
+  "id": "two-market-days",
+  "title": "Two market days",
+  "category": "history",
+  "window": [
+   0.64,
+   0.692
+  ],
+  "text": "A crossing in the Marches once kept two market days because the toll keepers on the two banks wouldn't agree. The potters were delighted. A wagon that missed the first market could spend the evening drying its wheels and take its wares across the next day.",
+  "custom": "A town between {kingdom} and {rival} once had two market days because the toll keepers couldn't agree. The potters were delighted. A wagon that missed the first market could dry its wheels overnight and make the second opening."
+ },
+ {
+  "id": "unclaimed-peg",
+  "title": "The unclaimed peg",
+  "category": "customs",
+  "window": [
+   0.671,
+   0.723
+  ],
+  "text": "The Salt Crown roadkeepers reserve one peg in a shelter for wet gear that nobody claims. A cloak can spend half the winter there. The keeper dries it every time. The custom is older than the timber in most of the shelters.",
+  "custom": "Some shelters of {kingdom} reserve one peg for wet gear that nobody claims. A cloak can spend half the winter there, and the keeper dries it every time. The custom is older than the timber in most of the shelters."
+ },
+ {
+  "id": "borrowed-cups",
+  "title": "The borrowed cups",
+  "category": "customs",
+  "window": [
+   0.778,
+   0.829
+  ],
+  "text": "A few inns in Fen send a borrowed cup out with each traveler who leaves before dawn. Returning the cup is optional. There are little collections of them in distant settlements, where families can tell how the cups arrived even when they cannot remember who made the journey.",
+  "custom": "Inns in {rival} sometimes lend a cup to a traveler who leaves before dawn. In distant settlements there are whole collections of those cups. Some families can still tell you how each reached their cupboard."
+ },
+ {
+  "id": "courier-light",
+  "title": "A courier's last light",
+  "category": "creatures",
+  "window": [
+   0.793,
+   0.845
+  ],
+  "text": "A Lantern Guild courier once carried a lamp low beside a marsh because the wind eels followed the high ones. A little eel followed anyway. When the courier stopped to rest, it slipped into the shelter of a wheel rut and waited for the lamp to move again.",
+  "custom": "A courier of {guild} stopped after seeing {creature} following the cart. The courier lowered the light to mark the edge of the track. By morning the keeper could see a few small prints turning away from the ruts into cover."
+ },
+ {
+  "id": "quiet-accounts",
+  "title": "The quiet account",
+  "category": "history",
+  "window": [
+   0.809,
+   0.861
+  ],
+  "text": "Lantern Guild clerks used to copy reports of a flood on a separate page from the accounts of repairs. They said the people who knew what the water had done were rarely the same ones who knew how to mend a road. The pages were put together at the end.",
+  "custom": "Clerks for {guild} once copied reports of floodwater on a different page from the accounts of repairs. The people who measured the water were rarely the same ones who mended the road. The pages belonged together all the same."
+ },
+ {
+  "id": "mapmakers-thread",
+  "title": "A mapmaker's thread",
+  "category": "magic",
+  "window": [
+   0.845,
+   0.897
+  ],
+  "text": "Before drawing a chart in water, the Tidewrights sometimes laid a plain thread down to see how the bends would fit. One apprentice forgot to remove it. That chart was good enough to fold up and put away. The thread took the shape of the road with it.",
+  "custom": "Mapmakers among {ancient} set a plain thread down first to see how a bend would fit. One apprentice forgot to remove it. When the chart was folded, the thread kept the shape of one corner. The apprentice saved it to mark a page."
+ },
+ {
+  "id": "sun-wrong-window",
+  "title": "The wrong window",
+  "category": "lore",
+  "window": [
+   0.863,
+   0.915
+  ],
+  "text": "A keeper in Fen once started counting the hours from sunshine in the wrong window. By noon the inn was serving supper. Everyone who had been caught in the rain agreed it was the first time the old clock had done exactly what a clock should do.",
+  "custom": "An innkeeper in {rival} once started counting the hours from sunshine in the wrong window. By noon the inn was serving supper. Everyone who arrived out of the rain agreed the old clock had finally got something right."
+ },
+ {
+  "id": "small-boat-shelves",
+  "title": "Small boats on shelves",
+  "category": "customs",
+  "window": [
+   0.892,
+   0.943
+  ],
+  "text": "In the Marches, a child might put a little wooden boat on the highest shelf until someone at sea returns. Its sail is often made from a scrap no one would otherwise keep. The boat comes down when the person who inspired it is back at the door.",
+  "custom": "In parts of {world}, children leave a small wooden boat on a shelf when someone travels by water. The sail is often cut from an old scrap of cloth. The boat comes down the day that traveler returns."
+ },
+ {
+  "id": "restless-crate",
+  "title": "A crate that wouldn't settle",
+  "category": "creatures",
+  "window": [
+   0.907,
+   0.959
+  ],
+  "text": "A wind eel resting in a wet crate can keep it rocking long after the wagon has stopped. A carter once mistook one for a cracked wheel. By the time he had fetched a wedge, the eel was gone and the crate was standing perfectly still.",
+  "custom": "A carter passing through {kingdom} once mistook a peculiar noise under the wagon for a worn wheel. When the keeper finally looked, {creature} had found shelter beneath a crate. The quickest repair was to leave the wagon alone for a little while."
+ },
+ {
+  "id": "last-mile-mark",
+  "title": "The old rain marks",
+  "category": "history",
+  "window": [
+   0.936,
+   0.988
+  ],
+  "text": "Some paths near the edge of Fen still have the old Tidewright marks cut low on the stone. The keepers say they were there to measure rising water. Travelers copied them higher up, where a person on a loaded wagon had a chance of reading them.",
+  "custom": "Old marks cut low on the stone by {ancient} are still copied by keepers of {guild}. The new marks sit higher, where someone on a loaded wagon can read them. A keeper can still tell which marks came first."
+ },
+ {
+  "id": "evening-supper",
+  "title": "The last supper bell",
+  "category": "lore",
+  "window": [
+   0.956,
+   1
+  ],
+  "text": "A courier in the Marches told me the last bell of the evening was the best one to hear from the road. Any other bell might mean work. This one meant someone had put a pot on and thought there might be room for one more person.",
+  "custom": "A courier of {guild} told me the last bell of the evening was the best one to hear from the road. Any other bell might mean work. This one meant there might be room for one more person at supper."
+ }
+];
+function inWorldSupplement(p){
+ return !/\b(?:in our story|in this (?:imagined|imaginary|fictional|fantasy) (?:world|setting|version)|here we reimagine|imagine a place)\b/i.test(p.line)
+}
+function territoryExtras(progress){
+ const w=currentWorld(),f=worldSetting(w),creature=worldCreature(w);
+ const values={...f,...creature,world:w.name};
+ return territoryStories.filter(r=>progress>=r.window[0]&&progress<=r.window[1]&&P.forgeOptions[r.category])
+  .map(r=>({key:'territory-'+r.id,title:r.title,
+   line:w.id==='glasswater'?r.text:r.custom.replace(/\{(\w+)\}/g,(_,key)=>values[key]),
+   marker:false,grade:0,ambientForge:true,regionalLibrary:true,category:r.category}))
+  .filter(p=>!seen.has(p.key)&&!skipStory(p.key)&&active?.p.key!==p.key)
 }
 function fantasyExtras(){
  if(trialMode||!idx('pace')||!loc||!route)return [];
@@ -2469,7 +2961,8 @@ function fantasyExtras(){
    break
   }
  }
- return rows
+ const progress=route.contentPilot?(idx('dir')?1-pos/L:pos/L):worldHash(region)%100/100;
+ return territoryExtras(progress).concat(rows).filter(inWorldSupplement)
 }
 function fantasyExtraSoon(p){
  if(!p.ambientForge||!on('auto'))return false;
@@ -2571,7 +3064,7 @@ function geographicMarkerSoon(p){
   (liveJourney?q.d:speed>0&&q.gap<=ridge()?q.delta:Infinity)>=0&&
   (liveJourney?q.d:q.gap<=ridge()?q.delta:Infinity)<speed*seconds)
 }
-function extras(){if(P.mode===1)return fantasyExtras();if(P.mode)return [];
+function extras(){if(storyFrequencyMode()&&!storyQuietWindow(idx('pace')))return [];if(P.mode===1)return fantasyExtras();if(P.mode)return [];
  if(mystery())return P.caseNow&&!caseDone()?[clue(Math.max(0,D.sites.indexOf(ambientSite())),false)]:[];
  if(fiction()){
   let area='region-'+(ambientSite()?.key??'city');
@@ -2812,7 +3305,7 @@ function speakBrowser(p,after){
 function cancel(){clearCue();serial++;premiumActivation++;clearTimeout(speechTimer);clearTimeout(clipTimer);clipSession=null;if(clip){clip.pause();clip=null}if(premiumAudio&&!premiumAudio.paused)premiumAudio.pause();utterance=null;speechSession=null;synth?.cancel();active=null;preview=false;txt('listen','▶ Listen');txt('premiumtest','Test Premium Narrator');syncDesk()}
 function halt(){cancel();run=false;syncDesk();txt('run','▶ Start');if(bed){bed.pause();bed=null}}
 function complete(){
- if(!active)return;if(active.replay)return finishReplay(true);let p=active.p,heard=active.audio&&active.narrationStarted;active=null;sound();if(p.fixture){fixtureHeard.add(p.key);if(p.geoGroup)fixtureHeard.add('group:'+p.geoGroup)}else{if(heard)award(p,true);else{readyBacklog.delete(p.key);note('Story was not heard; no discovery credit.',true)}seen.add(p.key)}quiet=0;pickDelay();if(started)checkpoint();else save();refresh();draw();waitFor('Story finished · quiet interval started.')
+ if(!active)return;if(active.replay)return finishReplay(true);let p=active.p,heard=active.audio&&active.narrationStarted;active=null;sound();if(p.fixture){fixtureHeard.add(p.key);if(p.geoGroup)fixtureHeard.add('group:'+p.geoGroup)}else{if(heard)award(p,true);else{readyBacklog.delete(p.key);note('Story was not heard; no discovery credit.',true)}seen.add(p.key)}if(heard||!on('spoken')||!storyFrequencyMode()){quiet=0;pickDelay()}if(started)checkpoint();else save();refresh();draw();waitFor('Story finished · quiet interval started.')
 }
 function begin(p){
  if(restorationPending)return;
@@ -2824,9 +3317,21 @@ function begin(p){
  if(!trialMode)started=true;if(!run){run=true;txt('run','Ⅱ Pause')}sound();syncDesk()
  if(!active.audio)sampleOnset('Silent');if(active.audio)leadIn(active,()=>speakWithConversationalIntro(p,ok=>{
   if(active?.p!==p)return;
-  if(ok)complete();else{if(trialMode)txt('observed','Voice unavailable. Select a local voice or disable speech for a silent timing test.');cancel();narrationUnavailable=true;if(p.fixture)fixtureHeard.add(p.key);else seen.add(p.key);readyBacklog.delete(p.key);quiet=0;pickDelay();if(started)checkpoint();else save();sound();refresh();draw();note('Narration failed; journey continues without marker credit.',true);waitFor('Narration unavailable · journey continues without collecting this story.');player()}
+  if(ok)complete();else{if(trialMode)txt('observed','Voice unavailable. Select a local voice or disable speech for a silent timing test.');cancel();narrationUnavailable=true;if(p.fixture)fixtureHeard.add(p.key);else seen.add(p.key);readyBacklog.delete(p.key);if(!storyFrequencyMode()){quiet=0;pickDelay()}if(started)checkpoint();else save();sound();refresh();draw();note('Narration failed; journey continues without marker credit.',true);waitFor('Narration unavailable · journey continues without collecting this story.');player()}
  }));
  if(!active)return;waitFor(active.audio?'Starting narration · journey continues while audio starts.':'Silent timing · '+Math.ceil(active.left)+' simulated seconds.');refresh()
+}
+function supplementalFits(p){
+ if(!on('auto'))return true;
+ if(queue.some(q=>q.marker))return false;
+ const speed=avgSpeed()*.44704*(liveJourney?1:simTestRate);
+ if(speed<=0)return true;
+ const seconds=p.line.trim().split(/\s+/).length/2.2*100/Math.max(1,val('rate'))+Number($('lead').value)+cueLength()+12;
+ const guard=speed*seconds+radius();
+ return !geography().some(q=>!q.s.center&&!q.s.pilotStories?.[P.mode]?.regional
+   &&q.delta>=0&&q.delta<=guard&&(liveJourney?q.ahead:q.gap<=ridge())
+   &&included(q.i)&&!seen.has(q.s.key)&&!skipStory(q.s.key)
+   &&(P.mode!==0||automaticStoryAllowed(q))&&eligibleText(q))
 }
 function schedule(){if(restorationPending)return;if(trialMode){
  if(!active&&!preview&&!on('blocked')&&geography()[trialTarget].ready&&!automaticHold(D.sites[trialTarget].key)&&assess(trialTarget).ok)begin(timed(passage(trialTarget)));return
@@ -2836,6 +3341,15 @@ function schedule(){if(restorationPending)return;if(trialMode){
  if(active||preview)return;
  if(on('blocked'))return waitFor('Audio interruption · waiting for focus.');
  if(fiction()&&step()>=6)return waitFor("Arc complete · switch realms to begin a new story.");
+ if(storyFrequencyMode()){
+  const marker=queue.find(p=>p.marker);
+  if(marker)return begin(timed(marker));
+  if(!on('auto')||!storyQuietWindow(idx('pace')))return waitFor('Mile Markers only.');
+  if(!started||quiet<wait)return waitFor('Waiting for the selected story interval.');
+  const story=queue.find(p=>!p.marker&&supplementalFits(p));
+  if(story)return begin(story);
+  return waitFor(queue.length?'Holding a gap for a Mile Marker.':'No matching unused stories in range.');
+ }
  if(queue[0]?.marker&&(seen.size===0||quiet>=7||held.has(queue[0].key))){
   if(P.mode===0&&isArea(queue[0].i)&&geographicMarkerSoon(queue[0]))return waitFor('Holding a gap for an upcoming Mile Marker.');
   return begin(timed(queue[0]))
@@ -2856,7 +3370,7 @@ function advance(dt,travelRate=1){
  let was=pos;clock+=dt;
  if(liveJourney){
   if(!manualCamera&&angle!==null)angle+=((bearing-angle+540)%360-180)*.16;
-  if(active){if(!active.audio&&(active.left-=dt)<=0)complete()}else quiet+=dt;
+  if(active){if(!active.audio&&(active.left-=dt)<=0)complete()}else if(!preview&&(!storyFrequencyMode()||!on('blocked')))quiet+=dt;
   refresh();schedule();draw();return
  }
  if(trialMode&&trialSlow&&clock>=6)$('speed').value=25;
@@ -2864,7 +3378,7 @@ function advance(dt,travelRate=1){
  if(pos>was)roadIndex.forEach((q,i)=>{if(q.along>=was&&q.along<=pos&&!passing.has(D.sites[i].key))passing.set(D.sites[i].key,clock-dt*(pos-q.along)/(pos-was))});
  reportTime();if(trialMode&&passing.has(D.sites[trialTarget].key)&&!active){run=false;txt('run','▶ Start');if(lastProbe===null)txt('observed','No trigger · approach rejected');return}
  
- locate();if(!manualCamera&&angle!==null)angle+=((bearing-angle+540)%360-180)*.16;moveSample();if(active){if(!active.audio&&(active.left-=dt)<=0)complete()}else quiet+=dt;
+ locate();if(!manualCamera&&angle!==null)angle+=((bearing-angle+540)%360-180)*.16;moveSample();if(active){if(!active.audio&&(active.left-=dt)<=0)complete()}else if(!preview&&(!storyFrequencyMode()||!on('blocked')))quiet+=dt;
  refresh();if(pos>=L&&!active&&!(on('auto')&&queue.some(p=>p.marker)))return endTrip();schedule();draw()
 }
 let tick=performance.now();
@@ -3094,9 +3608,9 @@ cv.onclick=e=>{
 for(let id of ['run','skip','blocked','finish','force','listen','seek','pace'])$(id).addEventListener('click',()=>requestAnimationFrame(draw));
 $('run').onclick=()=>{if(restorationPending){startTrip(true);return}if(stopped&&liveJourney){startLiveTrip();return}if(mystery()&&!P.caseNow){waitFor('Choose your difficulty and open a case first.');$('desk').scrollIntoView();return}if(stopped||(!started&&!trialMode&&P.resume&&!active))loadRoute();if(preview)cancel();if(!run&&!active&&!on('blocked'))activatePremium();run=!run;if(active?.replay){const a=active;if(!run&&!a.replayPaused){a.replayPaused=true;a.replayPausedAt=performance.now()}else if(run&&a.replayPaused){a.replayPauseTotal+=performance.now()-a.replayPausedAt;a.replayPaused=false}}cueControl();syncDesk();if(run){txt('run','Ⅱ Pause');sound();if(!on('blocked')){resumeSpeech(true);resumeRecording()}schedule()}else{txt('run','▶ Resume');pauseSpeech();pauseRecording();waitFor('Paused · trip clock frozen.')}};
 $('finish').onclick=endTrip;
-$('skip').onclick=()=>{if(active?.replay){finishReplay(false,'Replay stopped');return}if(active){if(active.p.fixture)fixtureHeard.add(active.p.key);else seen.add(active.p.key);readyBacklog.delete(active.p.key)}cancel();quiet=0;pickDelay();checkpoint();refresh();waitFor('Skipped · no credit.')};
-$('listen').onclick=()=>{if(active){if(!active.audio){$('spoken').checked=true;let p=active.p;cancel();activatePremium();begin(p);return}return waitFor('A story is playing. Skip it before previewing.')}if(preview){cancel();return}if(!last||last.weak||on('blocked'))return;if(premiumMatch(last))requestPremiumSession();preview=true;txt('listen','Stop');if(!speak(last,ok=>{cancel();waitFor(ok?'Preview finished · no marker collected.':'Voice unavailable. Try a different voice.')}))cancel()};
-$('force').onclick=()=>{if(active||preview||on('blocked'))return waitFor('Playback busy or interrupted.');let a=extras()[0];if(!a)return waitFor(mystery()?'Open a case or review your existing evidence.':'No unused ambient content.');begin(a)};
+$('skip').onclick=()=>{if(active?.replay){finishReplay(false,'Replay stopped');return}const aired=active?.audio&&active.narrationStarted;if(active){if(active.p.fixture)fixtureHeard.add(active.p.key);else seen.add(active.p.key);readyBacklog.delete(active.p.key)}cancel();if(aired||!storyFrequencyMode()){quiet=0;pickDelay()}checkpoint();refresh();waitFor('Skipped · no credit.')};
+$('listen').onclick=()=>{if(active){if(!active.audio){$('spoken').checked=true;let p=active.p;cancel();activatePremium();begin(p);return}return waitFor('A story is playing. Skip it before previewing.')}if(preview){cancel();return}if(!last||last.weak||on('blocked'))return;if(premiumMatch(last))requestPremiumSession();preview=true;txt('listen','Stop');if(!speak(last,ok=>{cancel();if(ok&&storyFrequencyMode()){quiet=0;pickDelay()}waitFor(ok?'Preview finished · no marker collected.':'Voice unavailable. Try a different voice.')}))cancel()};
+$('force').onclick=()=>{if(active||preview||on('blocked'))return waitFor('Playback busy or interrupted.');let a=extras()[0];if(!a)return waitFor(mystery()?'Open a case or review your existing evidence.':'No unused ambient content.');if(storyFrequencyMode()&&!supplementalFits(a))return waitFor('Holding a gap for a Mile Marker.');begin(a)};
 $('blocked').onchange=()=>{cueControl();if(on('blocked')){pauseSpeech();pauseRecording();waitFor('Audio interruption · no credit while blocked.')}else if(run||preview){resumeSpeech(true);resumeRecording();waitFor('Audio focus restored.')}};
 $('normal').onclick=()=>{real=!real;txt('normal',real?'Realm map':'Real map');draw()};
 $('plus').onclick=()=>{manualMap();lockedZoom=defaultZoom();scrollScale=Math.min(placer?24:6,Math.round(scrollScale*1.5*1e6)/1e6);if(scrollScale===1&&!manualCamera)lockedZoom=null;draw()};$('minus').onclick=()=>{manualMap();lockedZoom=defaultZoom();scrollScale=Math.max(placer?.02:.35,Math.round(scrollScale/1.5*1e6)/1e6);if(scrollScale===1&&!manualCamera)lockedZoom=null;draw()};
@@ -3208,7 +3722,7 @@ function startTrip(resume){
  if(prev){if(prev.mode===2){P.bookId=prev.bookId;installCustom()}if(prev.mode===1)P.forgeWorldId=worldById(prev.worldId||'glasswater').id;change(prev.mode);decorate();$('route').selectedIndex=prev.route;$('dir').selectedIndex=prev.direction;$('speed').value=prev.speed;$('travel').selectedIndex=prev.travel;$('destination').value=prev.destination||''}
  else{$('route').selectedIndex=idx('testRoute');$('speed').value=[3,3,11,[24,24,24,28,24,36,55,50,65,65,55,50,40,65][idx('route')]][idx('travel')];$('dir').selectedIndex=0}
  lockedZoom=null;scrollScale=1;loadRoute();
- if(prev){pos=Math.min(prev.pos,L);restoreMarks(prev);seq=prev.seq||0;lastArea=-(prev.lastAreaAge??Infinity);lastGate=-(prev.gateAge??999);quiet=prev.quiet||0;wait=prev.wait??Infinity;tripCount=prev.count;held.clear();for(let [k,t] of prev.backlog||[])held.set(k,Math.min(180,t));locate()}
+ if(prev){pos=Math.min(prev.pos,L);restoreMarks(prev);seq=prev.seq||0;lastArea=-(prev.lastAreaAge??Infinity);lastGate=-(prev.gateAge??999);quiet=prev.quiet||0;restoreStoryWait(prev.wait);tripCount=prev.count;held.clear();for(let [k,t] of prev.backlog||[])held.set(k,Math.min(180,t));locate()}
  if(mystery()&&!P.caseNow)openCase();
  started=true;P.welcomed=true;savePrefs();refresh();checkpoint();view('drive');$('run').click();player()
 }
@@ -3810,10 +4324,8 @@ function renderBuilder(){
 function syncExplorePace(){
  for(const id of ['builderPace','settingsPace']){
   const select=$(id);if(!select)continue;
-  for(const old of select.querySelectorAll('[data-legacy]'))old.remove();
   const current=idx('pace');
-  if(current===0||current===2){const option=new Option(current===0?'Off (saved setting)':'Relaxed (saved setting)',String(current));option.dataset.legacy='true';select.add(option)}
-  select.value=String(current)
+  select.value=String(current===2?1:current)
  }
 }
 function initBuilder(){
@@ -3822,12 +4334,12 @@ function initBuilder(){
  // bookName MUST remain in DOM when leaving ready; park the real label in the editor until it is needed.
  const fields=$('prefsFields');fields.append($('destination').parentElement,document.querySelector('#legacySetup .preference'),$('voiceset'),$('forgeExtras'));
  const audio=document.createElement('button');audio.type='button';audio.textContent='Journey audio & sound effects';audio.className='audioLink';fields.prepend(audio);
- const exp=document.createElement('details');exp.id='extraExplorePrefs';exp.innerHTML='<summary>Between discoveries</summary><label>Story frequency<select id="builderPace"><option value="1">Relaxed</option><option value="3">Balanced</option><option value="4">Immersive</option></select></label><label><input type="checkbox" id="builderTrivia"> Local fact fallback</label>';fields.append(exp);const interestPanel=document.createElement('div');interestPanel.className='exploreInterestPanel';exp.append(interestPanel);initExploreInterests();
+ const exp=document.createElement('details');exp.id='extraExplorePrefs';exp.innerHTML='<summary>Between discoveries</summary><label>Story frequency<select id="builderPace"><option value="1">Relaxed</option><option value="3">Balanced</option><option value="4">Frequent</option><option value="0">Mile Markers Only</option></select></label><label><input type="checkbox" id="builderTrivia"> Local fact fallback</label>';fields.append(exp);const interestPanel=document.createElement('div');interestPanel.className='exploreInterestPanel';exp.append(interestPanel);initExploreInterests();
  for(const id of ['builderPace','settingsPace'])$(id).onchange=()=>{$('pace').selectedIndex=Number($(id).value);$('pace').dispatchEvent(new Event('change'))};
  $('geoFixtures').onchange=()=>{fixtureHeard.clear();geographicFixtures=on('geoFixtures')&&!liveJourney?buildGeographicFixtures():[];fixtureRoute=route;fixtureDirection=idx('dir');if(on('geoFixtures')&&!geographicFixtures.length){$('geoFixtures').checked=false;note('Fixtures require an active simulated route with room ahead.',true)}refresh()};
  $('builderTrivia').onchange=()=>{$('trivia').checked=$('builderTrivia').checked;$('trivia').dispatchEvent(new Event('change'))};
  $('forgeDialog').append($('forgeForm'));$('forgeDialog').addEventListener('cancel',e=>{e.preventDefault();closeForge()});
- $('builderPrefs').onclick=()=>{$('forgeExtras').hidden=P.mode!==1;$('extraExplorePrefs').hidden=P.mode!==0;$('destination').parentElement.hidden=P.mode===2;syncExplorePace();$('builderTrivia').checked=on('trivia');if(P.mode===1)syncForge();$('journeyPrefs').showModal()};
+ $('builderPrefs').onclick=()=>{$('forgeExtras').hidden=P.mode!==1;$('extraExplorePrefs').hidden=P.mode===2;interestPanel.hidden=P.mode!==0;$('builderTrivia').parentElement.hidden=P.mode!==0;$('destination').parentElement.hidden=P.mode===2;syncExplorePace();$('builderTrivia').checked=on('trivia');if(P.mode===1)syncForge();$('journeyPrefs').showModal()};
  const closePrefs=()=>{$('journeyPrefs').close();if(P.mode!==2){P.builderPrefs[P.mode]={...(P.builderPrefs[P.mode]||{}),destination:$('destination').value};save()}};
  $('prefsClose').onclick=$('prefsDone').onclick=closePrefs;
  $('builderEditorBack').onclick=()=>{if(editPoint||$('pinName').value.trim()||$('words').value.trim()||$('pinNotes').value.trim()){if(!confirm('Leave the unsaved marker?'))return;blank()}if(($('bookName').value.trim()||draft?.pins.length)&&!persistBook())return;jbGo(builderEditReturn)};
@@ -4011,7 +4523,7 @@ function expireBacklog(rows){
 }
 function automaticStoryAllowed(q){
  return exploreAllows({key:q.s.key,s:q.s,i:q.i})&&!automaticHold(q.s.key)&&!expiredGeo.has(q.s.key)&&!heardGeoGroups.has(q.s.subjectId||q.s.key)&&
-  (idx('pace')!==1||q.s.grade>=8)&&(!isArea(q.i)||areaReady(q.i))
+  (!isArea(q.i)||areaReady(q.i))
 }
 function availableMarkers(manual=true){
  if(restorationPending||!route||!loc||mystery()||trialMode||liveJourney&&!liveGpsGood())return [];
@@ -4074,12 +4586,14 @@ function preserveInterruptedMarker(){
  if(active&&!active.replay&&active.p.marker&&!trialMode&&!mystery()&&!seen.has(active.p.key)&&!finishedKeys.has(active.p.key))readyBacklog.add(active.p.key);
 }
 function selectReadyMarker(key){
+ if(storyFrequencyMode()&&active)return waitFor('Finish or skip the current narration first.');
  if(on('blocked')||preview)return waitFor('Playback unavailable · finish preview or restore audio.');
  const p=availableMarkers(true).find(p=>p.key===key);if(!p)return waitFor('This story is not ready. Move closer to its marker.');
  preserveInterruptedMarker();cancel();readyBacklog.add(key);activatePremium();begin(p);draw();player();
  if($('storyQueueDialog').open)renderStoryQueue();
 }
 function playReplay(p){
+ if(storyFrequencyMode()&&active)return waitFor('Finish or skip the current narration first.');
  if(!p?.line||on('blocked'))return waitFor('This recording is unavailable right now.');
  preserveInterruptedMarker();cancel();narrationUnavailable=false;previewUntil=0;activatePremium();requestPremiumSession();
  const i=D.sites.findIndex(s=>s.key===p.key);
@@ -4093,7 +4607,7 @@ function finishReplay(ok,message){
  if(!active?.replay)return;
  if(ok&&active.missedId){P.missedDiscoveries=P.missedDiscoveries.filter(item=>item.id!==active.missedId);save();if(screen==='journal')renderMissedDiscoveries()}
  if(ok&&started&&!trialMode)rememberStoryTopics(active.p);
- cancel();quiet=0;narrationUnavailable=!ok&&!message;waitFor(message||(ok?'Replay finished · no additional marker credit.':'Replay audio unavailable · journey continues.'));
+ cancel();if(ok||!storyFrequencyMode()){quiet=0;pickDelay()}narrationUnavailable=!ok&&!message;waitFor(message||(ok?'Replay finished · no additional marker credit.':'Replay audio unavailable · journey continues.'));
  txt('journalReplayMessage',message||(ok?'Replay finished':'Audio unavailable'));$('journalReplayStatus').hidden=true;
  if(started){checkpoint();refresh();draw()}player();if($('storyQueueDialog').open)renderStoryQueue();
 }

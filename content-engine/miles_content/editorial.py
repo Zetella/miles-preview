@@ -33,19 +33,29 @@ def incomplete_person_name(text):
     ))
 
 
-def concrete_facts(research, limit=8):
+CONSEQUENTIAL_EXPLORE = re.compile(
+    r"\b(?:murder|suicide|alleg(?:ed|ation)|crime|criminal|massacre|genocide|slavery|enslav\w*|"
+    r"lynch\w*|scandal|abuse|medical|diagnos\w*|toxic|hazard\w*|fatal|"
+    r"casualties|deaths|injur\w*|contaminat\w*|emergency|safe to|drinking water)\b", re.I,
+)
+
+
+def concrete_facts(research, limit=8, *, coverage=False):
     refs = research.get("references", [])
     facts, seen = [], set()
     conflicts = {row.get("claimKey") for row in research.get("conflicts", [])}
+    allowed_types = ("documented", "folklore") if coverage else ("documented",)
     for fact in research.get("facts", []):
         statement = str(fact.get("statement", ""))
         lower = statement.lower()
         if incomplete_sentence(statement) or incomplete_person_name(statement):
             continue
-        if fact.get("evidenceType") != "documented" or fact.get("claimKey") in conflicts:
+        if fact.get("evidenceType") not in allowed_types or fact.get("claimKey") in conflicts:
             continue
         if not fact.get("storyScope") or not any(
             isinstance(i, int) and 0 <= i < len(refs) and refs[i].get("url")
+            and (not coverage or (refs[i]["url"].startswith("https://")
+                                  and refs[i].get("type") in {"wikipedia", "wikidata", "nps"}))
             for i in fact.get("referenceIndexes", [])
         ):
             continue
@@ -54,10 +64,13 @@ def concrete_facts(research, limit=8):
         if re.search(r"\b(listed on|added to|designated|registered on|national register|historic district|historic site)\b", lower) and not re.search(
             r"\b(built|constructed|designed|established|founded|opened|served|operated|worked|home to|lived|developed|produced|destroyed|burned|manufactured|restored|president|treatment|railroad|railway|mill|architecture|settled|grew|grew up|mineral|springs|flowed)\b", lower):
             continue
-        if not fact.get("claimKey", "").startswith("wikidata:") and not (
+        if not coverage and not fact.get("claimKey", "").startswith("wikidata:") and not (
             len(words(statement)) >= 9 and re.search(
                 r"\b(1[5-9]\d{2}|20\d{2}|century|built|constructed|designed|established|founded|opened|served|operated|worked|lived|developed|produced|destroyed|burned|manufactured|restored|president|architecture|industry|geology|railroad|railway|mill|treatment|settled|grew|located|flows|formed|mineral|springs)\b", lower)
         ):
+            continue
+        prose = re.sub(r"^(?:regional )?context about [^:]+: ", "", statement, flags=re.I)
+        if coverage and not fact.get("claimKey", "").startswith("wikidata:") and len(words(prose)) < 6:
             continue
         norm = " ".join(words(statement))
         if norm in seen:
@@ -132,7 +145,12 @@ def check_draft(payload, request, mode):
                 issues.append("unsupported_claim_reference")
             else:
                 used.add(fact["claimId"])
-        if len(used) < min(2, len(selected)) or not selected:
+        if request.get("coverage"):
+            if not any(selected[cid].get("evidenceType") == "documented" for cid in used):
+                issues.append("insufficient_used_evidence")
+            if CONSEQUENTIAL_EXPLORE.search(text):
+                issues.append("consequential_claim_requires_review")
+        elif len(used) < min(2, len(selected)) or not selected:
             issues.append("insufficient_used_evidence")
         if incomplete_sentence(text):
             issues.append("unfinished_sentence")
@@ -141,7 +159,8 @@ def check_draft(payload, request, mode):
         if any(incomplete_sentence(f["statement"]) or incomplete_person_name(f["statement"])
                for cid, f in selected.items() if cid in used):
             issues.append("truncated_evidence")
-        evidence_text = " ".join(f["statement"] for f in selected.values())
+        evidence_text = " ".join(f["statement"] for cid, f in selected.items()
+                                 if not request.get("coverage") or cid in used)
         months = (r"January|February|March|April|May|June|July|August|September|October|November|December")
         dates = rf"\b(?:{months})\s+\d{{1,2}}(?:,?\s+\d{{4}})?\b"
         if not {m.lower() for m in re.findall(dates, text, re.I)} <= {
