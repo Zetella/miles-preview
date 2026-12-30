@@ -21,6 +21,10 @@ FOLDER = STATE / "corridor-i75"
 NAME = "To Orlando · I-75"
 CITY = "Thomaston"
 MAX_PER_MODE = 60
+AUDIO_SCOPE = "4b-i75-audio"
+AUDIO_BATCH = 10
+MAX_EMBEDDED_BYTES = 85_000_000
+AUDIO_ASSETS = "miles-i75-audio"
 BUFFER_MILES = 5.0
 SEGMENT_MILES = 25.0
 LOW_VALUE = {"ordinary_school", "administrative_organization", "radio_station", "utility_structure", "cemetery", "roadside_stop"}
@@ -215,19 +219,30 @@ def prepare(folder, route, allow_partial=False):
     print("Plan frozen; approved narratives not yet generated.")
 
 
-def generate(folder, route, live=False, batch=5):
-    from .__main__ import main as engine_main
-    report = pilot.read_json(folder/"discovery.json")
-    plan = pilot.read_json(folder/"plan.json")
+def corridor_args(folder, route, live, batch, *, out=None):
+    from .__main__ import add_phase3c_pilot_arguments
+
+    report = pilot.read_json(folder / "discovery.json")
+    plan = pilot.read_json(folder / "plan.json")
     if report["corridor"]["routeSha256"] != route_digest(route) or plan["corridor"] != report["corridor"]:
         raise ValueError("Existing route/plan changed. Preserve the previous checkpoint.")
-    args = ["phase3c-pilot","--editorial","--provider","gemini","--corridor-batch",str(batch),
-        "--max-explore",str(MAX_PER_MODE),"--max-imagine",str(MAX_PER_MODE),
-        "--phase3a-report",str(folder/"plan.json"),"--discovery-report",str(folder/"discovery.json"),
-        "--out",str(folder/("live.json" if live else "preview.json"))]
+    parser = argparse.ArgumentParser()
+    add_phase3c_pilot_arguments(parser)
+    default_out = folder / ("live.json" if live else "preview.json")
+    argv = ["--editorial", "--provider", "gemini", "--corridor-batch", str(batch),
+            "--max-explore", str(MAX_PER_MODE), "--max-imagine", str(MAX_PER_MODE),
+            "--phase3a-report", str(folder / "plan.json"), "--discovery-report", str(folder / "discovery.json"),
+            "--out", str(out or default_out)]
     if live:
-        args += ["--run-live","--authorize-paid-generation"]
-    return engine_main(args)
+        argv += ["--run-live", "--authorize-paid-generation"]
+    args = parser.parse_args(argv)
+    args.root = str(ROOT)
+    return args
+
+
+def generate(folder, route, live=False, batch=5):
+    from .__main__ import cmd_phase3c_pilot
+    return cmd_phase3c_pilot(corridor_args(folder, route, live, batch)) or 0
 
 
 def render_corridor(source, rows, route):
@@ -253,13 +268,13 @@ def render_corridor(source, rows, route):
     return html
 
 
-def playable_rows(folder, route):
+def playable_rows(folder, route, *, live=None, allow_empty=False):
     report = pilot.read_json(folder/"discovery.json")
     if report["corridor"]["routeSha256"] != route_digest(route):
         raise ValueError("Route geometry changed after discovery.")
-    live = corridor_editorial.apply_recovery(pilot.read_json(folder/"live.json"), folder)
+    live = corridor_editorial.apply_recovery(pilot.read_json(folder/"live.json") if live is None else live, folder)
     corridor_editorial.apply_immersion(live, folder / "live.json")
-    rows = pilot.approved_stories(live, report, cap=MAX_PER_MODE*2)
+    rows = pilot.approved_stories(live, report, cap=MAX_PER_MODE*2, allow_empty=allow_empty)
     by_id = {p["id"]:p for p in report["proposedPlaces"]}
     for r in rows:
         p = by_id[r["id"]]
@@ -283,43 +298,75 @@ def build(folder, route, *, audio=False):
     rows = playable_rows(folder,route)
     config = load_config()
     budget = Budget(STATE/"budget.json",config)
-    pending = list({pilot.logical_id(r): r for r in rows if pilot.checked_audio(r,budget) is None}.values())[:10]
+    pending = list({pilot.logical_id(r): r for r in rows if pilot.checked_audio(r,budget) is None}.values())[:AUDIO_BATCH]
     estimate = sum(estimate_micro_usd(config["pricing"],GEMINI_PROFILE,r["text"]) for r in pending)/1e6
     print("Approved:",len(rows),"next audio batch:",len(pending),"estimated USD:",estimate)
     # Verify patch anchors before possible generation.
     source = (ROOT/"index.html").read_text("utf-8")
     render_corridor(source,rows,route)
     if audio and pending:
-        pilot.generate_audio(pending,config,budget,scope="4b-i75-audio",max_requests=120)
-    ready = []
-    for r in rows:
-        data=pilot.checked_audio(r,budget)
+        pilot.generate_audio(pending,config,budget,scope=AUDIO_SCOPE,max_requests=MAX_PER_MODE * 2)
+    write_playable(source, rows, route, budget, ROOT / "miles-i75-pilot.html", state=STATE)
+
+
+def write_playable(source, rows, route, budget, output, *, state, require_complete=False):
+    recordings = []
+    for row in rows:
+        data = pilot.checked_audio(row, budget, state)
         if data:
-            r["audio"]="data:audio/mpeg;base64,"+base64.b64encode(data).decode("ascii")
-            ready.append(r)
-    if not ready:
+            recordings.append((row, data))
+        elif require_complete:
+            raise ValueError("An approved premium recording is still missing.")
+    if not recordings:
         raise ValueError("No verified premium recordings ready to build.")
-    output=ROOT/"miles-i75-pilot.html"
-    rendered=render_corridor(source,ready,route).encode()
-    if len(rendered)>85_000_000:
-        raise ValueError("Preview too large for safe single-file publishing; split assets in a later release.")
-    atomic_write(output,rendered)
-    print("Built:",output,"ready",len(ready),"of",len(rows),"approved; no upload.")
-    for mode in ("explore","imagine"):
-        miles=sorted(r["mile"] for r in ready if r["experience"]==mode)
-        markers=sum(r["experience"]==mode and not r["regional"] for r in ready)
-        ends=[0]+miles+[mileage(route["points"])[-1]]
-        print(mode,"stories",len(miles),"physical",markers,"largest empty stretch miles",round(max(b-a for a,b in zip(ends,ends[1:])),1))
+    prefix = "data:audio/mpeg;base64,"
+    bare = render_corridor(source, [row for row, _ in recordings], route)
+    embedded_size = len(bare.encode()) + sum(len(prefix) + 4 * ((len(data) + 2) // 3) + len(',"audio":""')
+                                            for _, data in recordings)
+    ready = []
+    for row, data in recordings:
+        if embedded_size <= MAX_EMBEDDED_BYTES:
+            audio = prefix + base64.b64encode(data).decode("ascii")
+        else:
+            audio = f"{AUDIO_ASSETS}/{pilot.sha(data)}.mp3"
+            asset = output.parent / audio
+            if not asset.is_file() or asset.read_bytes() != data:
+                atomic_write(asset, data)
+        ready.append({**row, "audio": audio})
+    if embedded_size > MAX_EMBEDDED_BYTES:
+        print("Large preview uses local verified recordings in", output.parent / AUDIO_ASSETS)
+    rendered = render_corridor(source, ready, route).encode()
+    atomic_write(output, rendered)
+    print("Built:", output, "ready", len(ready), "of", len(rows), "approved locally.")
+    print("Coverage:", json.dumps(coverage(route, ready)))
+
+
+def coverage(route, ready):
+    length = mileage(route["points"])[-1]
+    section_count = math.ceil(length / SEGMENT_MILES)
+    result = {}
+    for mode in ("explore", "imagine"):
+        stories = [r for r in ready if r["experience"] == mode]
+        miles = sorted(r["mile"] for r in stories)
+        ends = [0, *miles, length]
+        populated = {min(section_count - 1, int(mile / SEGMENT_MILES)) for mile in miles}
+        result[mode] = {"readyStories": len(stories), "physicalMarkers": sum(not r["regional"] for r in stories),
+                        "largestGapMiles": round(max(b-a for a,b in zip(ends, ends[1:])), 1),
+                        "emptyMileRanges": [[i * SEGMENT_MILES, round(min(length, (i + 1) * SEGMENT_MILES), 1)]
+                                            for i in range(section_count) if i not in populated]}
+    return result
 
 
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     immersion_commands = ("immersion-preview", "immersion-approve")
     review_commands = ("reassess", "regenerate", "recovery-preview", "recovery-approve", *immersion_commands)
-    p.add_argument("command", choices=("prepare", "generate", "build", *review_commands))
+    p.add_argument("command", choices=("prepare", "generate", "automate", "build", *review_commands))
     p.add_argument("--allow-partial",action="store_true",help="Plan from successful sources even in partially covered sections (preview only).")
-    p.add_argument("--live",action="store_true",help="Explicitly authorize paid Gemini text generation; config gate also required.")
+    p.add_argument("--live",action="store_true",help="Enable live generation; automate previews before asking for approval.")
     p.add_argument("--batch",type=int,choices=range(1,6),default=5)
+    p.add_argument("--limit-per-mode", type=int, help="Maximum new candidates per mode for automate.")
+    p.add_argument("--max-spend-usd", help="Hard local spending cap for one authorized automate run.")
     p.add_argument("--audio",action="store_true",help="Request up to ten missing premium recordings; config and interactive authorization required.")
     p.add_argument("--narration-id", help="Exact narration ID for targeted review or regeneration.")
     p.add_argument("--authorize-paid-generation", action="store_true",
@@ -328,6 +375,12 @@ def main(argv=None):
     p.add_argument("--report", type=Path, help="Alternate live report for the immersion commands.")
     p.add_argument("--expect-text-sha256", help="Proposed narration checksum from immersion-preview.")
     args = p.parse_args(argv)
+    if args.command != "automate" and (args.limit_per_mode is not None or args.max_spend_usd is not None):
+        p.error("--limit-per-mode and --max-spend-usd require automate")
+    if args.limit_per_mode is not None and not 0 <= args.limit_per_mode <= MAX_PER_MODE:
+        p.error(f"--limit-per-mode must be between 0 and {MAX_PER_MODE}")
+    if args.command == "automate" and args.audio:
+        p.error("automate handles approved audio automatically in live mode")
     if args.opening is not None and (args.command not in ("recovery-preview", "recovery-approve", *immersion_commands)
                                      or not args.narration_id):
         p.error("--opening requires a preview or approval command with --narration-id")
@@ -346,6 +399,10 @@ def main(argv=None):
         prepare(FOLDER,route,args.allow_partial)
     elif args.command=="generate":
         return generate(FOLDER,route,args.live,args.batch)
+    elif args.command == "automate":
+        from .corridor_automation import automate
+        return automate(FOLDER, route, live=args.live, batch=args.batch,
+                        limit_per_mode=args.limit_per_mode, max_spend_usd=args.max_spend_usd)
     else:
         build(FOLDER,route,audio=args.audio)
     return 0

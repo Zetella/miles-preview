@@ -562,7 +562,8 @@ def run_phase3b_batch(*, phase3a_report: dict, world: dict, base_places: dict[st
                       provider: ImagineNarrationProvider,
                       config: dict, jobs: Optional[JobStore] = None,
                       variant: str = "standard", perspective: str = "traveler",
-                      narrative_mode: str = "standalone", resume_results=None, on_result=None, on_place=None) -> dict:
+                      narrative_mode: str = "standalone", resume_results=None, on_result=None, on_place=None,
+                      work_limit=None) -> dict:
     if variant not in NARRATION_VARIANTS:
         raise ValueError(f"Unknown variant {variant!r}")
     if perspective not in PERSPECTIVES:
@@ -599,11 +600,12 @@ def run_phase3b_batch(*, phase3a_report: dict, world: dict, base_places: dict[st
     }
 
     completed = {row["placeId"]: row for row in (resume_results or [])}
-    for row in rows:
+    work = rows[:work_limit]
+    for row in work:
         pid = row["placeId"]
         place = by_id[pid]
         if on_place:
-            on_place(place, len(result_rows), len(rows), pid in completed)
+            on_place(place, len(result_rows), len(work), pid in completed)
         if pid in completed:
             previous = completed[pid]
             counts[previous["resolution"]] += 1

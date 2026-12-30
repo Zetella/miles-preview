@@ -10,6 +10,7 @@ import fcntl
 import json
 import os
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 from . import discovery, jobs as jobs_module, legacy, phase3a, phase3b, publish as publish_module, schema, editorial
@@ -40,7 +41,7 @@ def _require_live_provider_args(args):
         raise ValueError("provider=gemini requires --authorize-paid-generation.")
 
 
-def _gemini_components(config: dict, *, stage_name: str, authorize_paid_generation: bool, request_scope=None, progress=None):
+def _gemini_components(config: dict, *, stage_name: str, authorize_paid_generation: bool, request_scope=None, progress=None, budget=None):
     gemini_cfg = ((config.get("phase3c") or {}).get("gemini") or {})
     models = gemini_cfg.get("models") or {}
     api_base_url = gemini_cfg.get("apiBaseUrl") or "https://generativelanguage.googleapis.com/v1beta"
@@ -48,7 +49,7 @@ def _gemini_components(config: dict, *, stage_name: str, authorize_paid_generati
     api_key = os.environ.get("GEMINI_API_KEY")
     if not api_key:
         raise ValueError("GEMINI_API_KEY is required for Gemini provider.")
-    budget = Budget(STATE / "budget.json", config)
+    budget = budget if budget is not None else Budget(STATE / "budget.json", config)
     client = GeminiStructuredClient(api_key=api_key, api_base_url=api_base_url, timeout_seconds=timeout_seconds,
                                     thinking_by_model=gemini_cfg.get("thinkingByModel"))
     guard = GeminiPaidGuard(
@@ -435,15 +436,21 @@ def cmd_phase3b(args):
     )
 
 
-def cmd_phase3c_pilot(args):
-    if not args.run_live:
-        return _run_phase3c_pilot(args)
+@contextmanager
+def phase3c_pilot_lock():
     STATE.mkdir(parents=True, exist_ok=True)
-    with (STATE / "phase3c-pilot.lock").open("w") as lock:
+    with (STATE / "phase3c-pilot.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise RuntimeError("Another live pilot is running; wait for it to finish") from None
+        yield
+
+
+def cmd_phase3c_pilot(args):
+    if not args.run_live:
+        return _run_phase3c_pilot(args)
+    with phase3c_pilot_lock():
         try:
             return _run_phase3c_pilot(args)
         except (BudgetError, PermissionError, ValueError, RuntimeError) as error:
@@ -455,8 +462,7 @@ def cmd_phase3c_pilot(args):
             return 1
 
 
-def _run_phase3c_pilot(args):
-    config = load_config()
+def _phase3c_pilot_setup(args, config):
     if getattr(args, "editorial", False):
         config = copy.deepcopy(config)
         config.setdefault("editorial", {})["active"] = True
@@ -487,9 +493,41 @@ def _run_phase3c_pilot(args):
             return [lookup[pid] for pid in order if pid in lookup]
         explore_rows = in_order(explore_rows, "explore")
         imagine_rows = in_order(imagine_rows, "imagine")
+    # Keep this identity identical to the legacy live corridor command.
+    identity = {"phase3a": results, "discovery": discovery_report.get("proposedPlaces", []),
+                "explore": [r["placeId"] for r in explore_rows], "imagine": [r["placeId"] for r in imagine_rows],
+                "world": [args.world_id, args.world_name, args.world_archetype, args.world_version],
+                "mode": args.narrative_mode, "gemini": config["phase3c"].get("gemini", {}),
+                "version": editorial.VERSION if use_editorial else "3c.1"}
+    if corridor_batch is not None:
+        identity["corridor"] = "4b"
+        identity["candidateOrder"] = phase3a_report["candidateOrder"]
+    if use_editorial:
+        identity["editorial"] = config["editorial"]
+        identity["npsResearchEnabled"] = bool(os.environ.get("NPS_API_KEY"))
+    digest = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+    return config, discovery_report, explore_rows, imagine_rows, digest
+
+
+def _phase3c_checkpoint_path(digest):
+    return STATE / "phase3c-pilots" / (digest + ".json")
+
+
+def _read_phase3c_checkpoint(digest):
+    path = _phase3c_checkpoint_path(digest)
+    if path.exists():
+        return json.loads(path.read_text("utf-8"))
+    return {"explore": [], "imagine": [], "world": None}
+
+
+def _run_phase3c_pilot(args, *, setup=None, budget=None, corridor_limits=None):
+    config, discovery_report, explore_rows, imagine_rows, digest = setup or _phase3c_pilot_setup(args, load_config())
+    use_editorial = editorial.enabled(config)
+    corridor_batch = getattr(args, "corridor_batch", None)
+    explore_batch, imagine_batch = corridor_limits or (corridor_batch, corridor_batch)
     estimate = _estimate_phase3c_pilot_cost(config,
-        explore_count=min(len(explore_rows), corridor_batch) if corridor_batch else len(explore_rows),
-        imagine_count=min(len(imagine_rows), corridor_batch) if corridor_batch else len(imagine_rows))
+        explore_count=min(len(explore_rows), explore_batch) if corridor_batch else len(explore_rows),
+        imagine_count=min(len(imagine_rows), imagine_batch) if corridor_batch else len(imagine_rows))
     pilot = {
         "createdAt": phase3a._utc_now(),
         "phase": editorial.VERSION if use_editorial else "3c",
@@ -506,21 +544,8 @@ def _run_phase3c_pilot(args):
             raise ValueError("--run-live currently supports --provider gemini only.")
         if not config["safety"]["allowPaidCalls"]:
             raise PermissionError("Paid calls are disabled in engine.config.json")
-        # Stable identity excludes transient timestamps and authorization flags.
-        identity = {"phase3a": results, "discovery": discovery_report.get("proposedPlaces", []),
-                    "explore": pilot["selectedExplorePlaceIds"], "imagine": pilot["selectedImaginePlaceIds"],
-                    "world": [args.world_id, args.world_name, args.world_archetype, args.world_version],
-                    "mode": args.narrative_mode, "gemini": config["phase3c"]["gemini"], "version": editorial.VERSION if use_editorial else "3c.1"}
-        if corridor_batch is not None:
-            identity["corridor"] = "4b"
-            identity["candidateOrder"] = phase3a_report["candidateOrder"]
-        if use_editorial:
-            identity["editorial"] = config["editorial"]
-            identity["npsResearchEnabled"] = bool(os.environ.get("NPS_API_KEY"))
-        digest = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
-        checkpoint_path = STATE / "phase3c-pilots" / (digest + ".json")
-        checkpoint = (json.loads(checkpoint_path.read_text("utf-8")) if checkpoint_path.exists()
-                      else {"explore": [], "imagine": [], "world": None})
+        checkpoint_path = _phase3c_checkpoint_path(digest)
+        checkpoint = _read_phase3c_checkpoint(digest)
         def save_checkpoint():
             publish_module.atomic_write(checkpoint_path, (json.dumps(checkpoint, indent=2) + "\n").encode())
         def progress(message):
@@ -533,7 +558,7 @@ def _run_phase3c_pilot(args):
         gemini = _gemini_components(
             config,
             stage_name="phase3c2-pilot" if use_editorial else "phase3c-pilot",
-            authorize_paid_generation=args.authorize_paid_generation, request_scope=digest, progress=progress,
+            authorize_paid_generation=args.authorize_paid_generation, request_scope=digest, progress=progress, budget=budget,
         )
         models = gemini["models"]
         narration_provider = GeminiExploreNarrationProvider(
@@ -556,11 +581,13 @@ def _run_phase3c_pilot(args):
         jobs = jobs_module.JobStore(STATE / "jobs.json")
         explore_work = explore_rows
         if corridor_batch is not None:
-            explore_work = [r for r in explore_rows if r["placeId"] not in completed][:corridor_batch]
+            explore_work = [r for r in explore_rows if r["placeId"] not in completed][:explore_batch]
         for row in explore_work:
             pid = row["placeId"]
             place = places.get(pid)
             if not place:
+                if corridor_limits is not None:
+                    raise ValueError(f"Missing planned Explore place {pid}")
                 continue
             progress(f"Explore {len(explore_out)}/{len(explore_rows)} completed; {place.get('name', pid)}" +
                      (" (checkpoint hit)" if pid in completed else ""))
@@ -611,9 +638,20 @@ def _run_phase3c_pilot(args):
         )
         imagine_provider.provider_id += (":3c2" if use_editorial else "") + ":" + digest[:16]
         imagine_work = imagine_rows
+        batch_options = {}
         if corridor_batch is not None:
-            # Include completed results to preserve recent editorial context and world memory.
-            imagine_work = imagine_rows[:len(checkpoint["imagine"]) + corridor_batch]
+            done = len(checkpoint["imagine"])
+            context_end = checkpoint.get("imagineBatchEnd", 0)
+            if done >= context_end and imagine_batch:
+                context_end = min(len(imagine_rows), done + imagine_batch)
+                checkpoint["imagineBatchEnd"] = context_end
+                save_checkpoint()
+            if imagine_batch and context_end > done:
+                # Reuse the same nearest-neighbor context after a partial batch.
+                imagine_work = imagine_rows[:context_end]
+                batch_options["work_limit"] = done + imagine_batch
+            else:
+                imagine_work = imagine_rows[:done]
         subset_report = {"results": imagine_work}
         imagine_result = phase3b.run_phase3b_batch(
             phase3a_report=subset_report,
@@ -627,7 +665,7 @@ def _run_phase3c_pilot(args):
             variant="standard",
             perspective="traveler",
             narrative_mode=args.narrative_mode, resume_results=checkpoint["imagine"],
-            on_result=save_imagine, on_place=imagine_progress,
+            on_result=save_imagine, on_place=imagine_progress, **batch_options,
         )
         # Keep pilot lore in its own draft checkpoint; do not overwrite shared world canon.
         progress(f"Completed Explore {len(explore_out)}/{len(explore_rows)}, Imagine {len(imagine_result['results'])}/{len(imagine_rows)}")
@@ -671,6 +709,27 @@ def _run_phase3c_pilot(args):
             usd=pilot["costEstimate"]["estimatedTotalUsd"],
         )
     )
+
+
+def add_phase3c_pilot_arguments(p):
+    p.add_argument("--phase3a-report", required=True, help="Phase 3A.1 report JSON.")
+    p.add_argument("--discovery-report", required=True, help="Discovery report JSON with place metadata.")
+    p.add_argument("--out", help="Where to write the pilot report JSON.")
+    p.add_argument("--provider", choices=("mock", "gemini"), default="mock")
+    p.add_argument("--editorial", action="store_true", help="Opt into Phase 3C.2 research and quality gates with a separate draft checkpoint.")
+    p.add_argument("--run-live", action="store_true",
+                   help="Execute live paid provider calls for selected pilot places.")
+    p.add_argument("--authorize-paid-generation", action="store_true",
+                   help="Required when running live paid provider calls.")
+    p.add_argument("--corridor-batch", type=int, choices=range(1, 6), help="Opt-in resumable corridor batch; requires --editorial.")
+    p.add_argument("--max-explore", type=int, default=5)
+    p.add_argument("--max-imagine", type=int, default=5)
+    p.add_argument("--world-id", default=phase3b.DEFAULT_WORLD_ID)
+    p.add_argument("--world-name")
+    p.add_argument("--world-version", type=int, default=1)
+    p.add_argument("--world-archetype", default="custom",
+                   choices=("medieval_kingdoms", "enchanted_realms", "steam_and_sorcery", "ancient_realms", "custom"))
+    p.add_argument("--narrative-mode", default="standalone", choices=("standalone", "curated_tour"))
 
 
 def main(argv=None):
@@ -734,24 +793,7 @@ def main(argv=None):
     p.add_argument("--apply-out", help="Output file path for --apply; default content-engine/state/phase3b-library.json.")
     p.set_defaults(run=cmd_phase3b)
     p = sub.add_parser("phase3c-pilot")
-    p.add_argument("--phase3a-report", required=True, help="Phase 3A.1 report JSON.")
-    p.add_argument("--discovery-report", required=True, help="Discovery report JSON with place metadata.")
-    p.add_argument("--out", help="Where to write the pilot report JSON.")
-    p.add_argument("--provider", choices=("mock", "gemini"), default="mock")
-    p.add_argument("--editorial", action="store_true", help="Opt into Phase 3C.2 research and quality gates with a separate draft checkpoint.")
-    p.add_argument("--run-live", action="store_true",
-                   help="Execute live paid provider calls for selected pilot places.")
-    p.add_argument("--authorize-paid-generation", action="store_true",
-                   help="Required when running live paid provider calls.")
-    p.add_argument("--corridor-batch", type=int, choices=range(1, 6), help="Opt-in resumable corridor batch; requires --editorial.")
-    p.add_argument("--max-explore", type=int, default=5)
-    p.add_argument("--max-imagine", type=int, default=5)
-    p.add_argument("--world-id", default=phase3b.DEFAULT_WORLD_ID)
-    p.add_argument("--world-name")
-    p.add_argument("--world-version", type=int, default=1)
-    p.add_argument("--world-archetype", default="custom",
-                   choices=("medieval_kingdoms", "enchanted_realms", "steam_and_sorcery", "ancient_realms", "custom"))
-    p.add_argument("--narrative-mode", default="standalone", choices=("standalone", "curated_tour"))
+    add_phase3c_pilot_arguments(p)
     p.set_defaults(run=cmd_phase3c_pilot)
     args = parser.parse_args(argv)
     return args.run(args) or 0

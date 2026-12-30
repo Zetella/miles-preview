@@ -224,7 +224,13 @@ class GeminiPaidGuard:
 
     def estimate_micro(self, *, model, prompt_text, max_output_tokens):
         # Include schema/metadata overhead in the caller's prompt estimate.
-        return _estimate_from_rates(self._model_rates(model), _count_tokens_rough(prompt_text), max_output_tokens)
+        incoming = _count_tokens_rough(prompt_text)
+        if self.budget.run_cap_micro is not None:
+            # Reserve conservatively for automated work, including request framing and thinking.
+            incoming = len(prompt_text.encode("utf-8")) + 256
+            thinking = ((self.gemini.get("thinkingByModel") or {}).get(model) or {}).get("thinkingBudget", 0)
+            max_output_tokens += max(0, thinking)
+        return _estimate_from_rates(self._model_rates(model), incoming, max_output_tokens)
 
     def usage_micro(self, *, model, usage):
         return _estimate_from_rates(self._model_rates(model), usage.input_tokens, usage.output_tokens)
