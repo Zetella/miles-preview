@@ -427,3 +427,51 @@ preview. For Thomaston, use `python3 -m miles_content.playable_pilot` to check
 which recordings are ready. The existing paid audio commands apply only to
 missing exact-text recordings. All existing recordings stay available in the
 cache, including the previous versions of corrected stories.
+
+### Automate the remaining I-75 corridor
+
+Use the checkout containing the existing `state/` directory. Keep the original
+frozen plan, provider settings, optional NPS key configuration, and checkpoints
+so completed candidates and settled provider requests can be reused.
+
+```bash
+cd ~/miles-preview/content-engine
+python3 -m miles_content.corridor_pilot automate
+```
+
+This free preview reports remaining candidates, estimated text and audio costs,
+available daily and monthly budget, and gaps in verified listening coverage.
+It requires no API credentials and makes no provider calls. Add
+`--limit-per-mode 8` to process up to eight new candidates each in Explore and
+Imagine. Omit it to select all remaining candidates, or use `0` for audio and
+build only. Internal text batches still default to five candidates per mode.
+
+For a live run, use the existing Gemini key and Miles Google Cloud project
+setup. Set `safety.allowPaidCalls` to `true` in your local `engine.config.json`,
+then run the command and type `RUN` once after its preview.
+
+```bash
+python3 -m miles_content.corridor_pilot automate --live --max-spend-usd 2
+```
+
+`--max-spend-usd` overrides `corridorAutomation.maxSpendUsd` for that
+authorization. Text, retries, and audio share this reservation limit, the
+existing $20 monthly budget, and the daily, per-request, and request-count
+limits. The ledger records provider usage where available. Premium audio costs
+are conservative estimates. If actual text usage exceeds a reservation, the
+ledger records the full charge and pauses spending.
+
+The run retains completed work on interruption or errors. Review the reported
+reason and expenses, resolve any authentication or billing issue, then repeat
+the live command. Each invocation shows a new preview and asks you to authorize
+its own cap. An unresolved reservation or uncertain charge blocks resumption
+until reconciled. Prior live reports are archived in
+`state/corridor-i75/reports/`. Run summaries are saved in
+`state/corridor-i75/automation-runs/` and include approved, rejected and
+withheld candidates, recorded expenses, and the remaining geographic gaps.
+
+On completion the builder writes `miles-i75-pilot.html` locally. Large previews
+use the sibling `miles-i75-audio/` folder of verified MP3s. Keep that folder
+alongside the HTML when testing. With an existing local HTTP server, open
+`/miles-i75-pilot.html`. Publishing remains a separate step. Restore
+`safety.allowPaidCalls` to `false` when finished.

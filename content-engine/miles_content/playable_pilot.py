@@ -10,6 +10,7 @@ import math
 import re
 import sys
 import uuid
+from urllib.error import HTTPError
 from pathlib import Path
 
 from .audio_keys import GEMINI_PROFILE, cache_key
@@ -29,7 +30,7 @@ def read_json(path):
     return json.loads(Path(path).read_text("utf-8"))
 
 
-def approved_stories(report, discovery, *, cap=CAP):
+def approved_stories(report, discovery, *, cap=CAP, allow_empty=False):
     if (report.get("phase"), report.get("mode"), report.get("provider")) != ("3c.2", "live", "gemini"):
         raise ValueError("Use a live Gemini Phase 3C.2 editorial pilot report.")
     places = {p["id"]: p for p in discovery["proposedPlaces"]}
@@ -70,7 +71,7 @@ def approved_stories(report, discovery, *, cap=CAP):
                      "location": loc, "text": text})
     if len(rows) > cap:
         raise ValueError("Pilot exceeds story cap")
-    if not rows:
+    if not rows and not allow_empty:
         raise ValueError("No approved live stories to test.")
     return rows
 
@@ -115,7 +116,15 @@ def load_synthesizer():
     return module
 
 
-def generate_audio(rows, config, budget, state=STATE, provider=None, *, scope="4a-audio", max_requests=10):
+def audio_credentials(provider):
+    project = provider.gcloud("config", "get-value", "project")
+    if project != "project-90aeff5c-ae37-49cf-878":
+        raise ValueError("Select the existing Miles Google Cloud project.")
+    return project, provider.gcloud("auth", "print-access-token")
+
+
+def generate_audio(rows, config, budget, state=STATE, provider=None, *, scope="4a-audio", max_requests=10,
+                   authorized_run=False):
     if not config["safety"]["allowPaidCalls"]:
         raise PermissionError("Paid calls disabled. No synthesis attempted.")
     pending = {logical_id(r): r for r in rows if checked_audio(r, budget, state) is None}
@@ -124,13 +133,13 @@ def generate_audio(rows, config, budget, state=STATE, provider=None, *, scope="4
     estimates = {k: estimate_micro_usd(config["pricing"], GEMINI_PROFILE, r["text"]) for k, r in pending.items()}
     print("Premium audio estimate: $%.6f for %d new stories (not verified provider billing)." %
           (sum(estimates.values()) / 1e6, len(pending)), flush=True)
-    if input("Type GENERATE to authorize paid premium audio: ").strip() != "GENERATE":
+    if authorized_run:
+        if budget.run_cap_micro is None:
+            raise PermissionError("Automated audio requires an authorized run budget.")
+    elif input("Type GENERATE to authorize paid premium audio: ").strip() != "GENERATE":
         raise PermissionError("Cancelled; no synthesis attempted.")
     provider = provider or load_synthesizer()
-    project = provider.gcloud("config", "get-value", "project")
-    if project != "project-90aeff5c-ae37-49cf-878":
-        raise ValueError("Select the existing Miles Google Cloud project.")
-    token = provider.gcloud("auth", "print-access-token")
+    project, token = audio_credentials(provider)
     for logical, row in pending.items():
         if checked_audio(row, budget, state) is not None:
             continue
@@ -145,7 +154,12 @@ def generate_audio(rows, config, budget, state=STATE, provider=None, *, scope="4
             path = cache_path(row, state)
             path.parent.mkdir(parents=True, exist_ok=True)
             atomic_write(path, data)
-        except Exception:
+        except Exception as exc:
+            http_error = exc if isinstance(exc, HTTPError) else exc.__cause__
+            if authorized_run and isinstance(http_error, HTTPError) and http_error.code in (400, 401, 402, 403, 404, 429):
+                budget.release(job)
+                raise RuntimeError(f"Premium audio stopped on HTTP {http_error.code}. "
+                                   "Check credentials, project billing or quota before resuming.") from None
             budget.commit(job, estimate, uncertain=True, estimated=True)
             raise RuntimeError("Audio request failed; estimated cost retained. Reconcile billing before retrying.") from None
         # Existing provider returns bytes without usage metadata. Record the conservative estimate.

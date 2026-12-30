@@ -43,13 +43,16 @@ def _now():
 
 
 class Budget:
-    def __init__(self, path, config, clock=_now):
+    def __init__(self, path, config, clock=_now, *, run_id=None, run_cap_micro=None):
         self.path, self.config, self.clock = Path(path), config["budget"], clock
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.run_id, self.run_cap_micro = run_id, run_cap_micro
+        if (run_id is None) != (run_cap_micro is None) or (run_cap_micro is not None and run_cap_micro <= 0):
+            raise ValueError("A run budget needs an ID and a positive spending cap.")
 
     @contextmanager
     def _locked(self):
-        with open(str(self.path) + ".lock", "w") as lock:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with open(str(self.path) + ".lock", "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             state = self._read()
             yield state
@@ -81,8 +84,21 @@ class Budget:
         return spent, reserved
 
     def status(self):
-        with self._locked() as state:
-            return self._status(state)
+        return self._status(self._read())
+
+    def run_totals(self, state=None):
+        state = self._read() if state is None else state
+        if self.run_id is None:
+            return 0, 0
+        jobs = {e["jobId"] for e in state["entries"] if e.get("runId") == self.run_id}
+        return self._totals({"entries": [e for e in state["entries"] if e["jobId"] in jobs]}, "")
+
+    def require_settled(self, scopes):
+        entries = self._read()["entries"]
+        jobs = {e["jobId"] for e in entries if e.get("scope") in scopes}
+        settled = {e["jobId"] for e in entries if e["type"] in ("commit", "release")}
+        if jobs - settled or any(e["jobId"] in jobs and e.get("uncertain") for e in entries):
+            raise BudgetError("Corridor billing is unsettled or uncertain; reconcile before resuming.")
 
     def _status(self, state):
         now = self.clock()
@@ -136,8 +152,14 @@ class Budget:
                 raise BudgetError("monthly budget would be exceeded")
             if status["daySpentMicroUsd"] + micro > usd_to_micro(self.config["dailyCapUsd"]):
                 raise BudgetError("daily budget would be exceeded")
-            state["entries"].append({"ts": self.clock().isoformat(), "type": "reserve",
-                                     "jobId": job_id, "micro": micro, "logicalId": logical_id, "scope": scope})
+            entry = {"ts": self.clock().isoformat(), "type": "reserve", "jobId": job_id,
+                     "micro": micro, "logicalId": logical_id, "scope": scope}
+            if self.run_id is not None:
+                spent, reserved = self.run_totals(state)
+                if spent + reserved + micro > self.run_cap_micro:
+                    raise BudgetError("authorized corridor run spending limit would be exceeded")
+                entry["runId"] = self.run_id
+            state["entries"].append(entry)
 
     def commit(self, job_id, actual_micro, *, logical_id=None, checkpoint=None, uncertain=False, estimated=False):
         """Record real spend. An overrun is recorded honestly and pauses further spending."""
@@ -162,10 +184,9 @@ class Budget:
 
     def request_checkpoint(self, logical_id):
         """Read paid result from the same atomic ledger entry that settled its cost."""
-        with self._locked() as state:
-            for entry in reversed(state["entries"]):
-                if entry.get("logicalId") == logical_id and "checkpoint" in entry:
-                    return entry["checkpoint"]
+        for entry in reversed(self._read()["entries"]):
+            if entry.get("logicalId") == logical_id and "checkpoint" in entry:
+                return entry["checkpoint"]
         return None
 
     def release(self, job_id, *, logical_id=None):
